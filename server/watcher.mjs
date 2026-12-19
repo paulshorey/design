@@ -3,6 +3,16 @@ import path from 'node:path';
 import { resolveMinisite } from './sites.mjs';
 
 const ALWAYS_IGNORED_DIRS = new Set(['node_modules', '.git', '.vite']);
+const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+
+function isIgnoredFileName(name) {
+  return (
+    IGNORED_FILES.has(name) ||
+    name.endsWith('.swp') ||
+    name.endsWith('.swo') ||
+    name.endsWith('~')
+  );
+}
 
 /**
  * Determine whether a directory under sites/ should be ignored during watching or syncing.
@@ -23,10 +33,36 @@ export function shouldIgnoreSitesDir(rootDir, currentDir, dirName) {
   return false;
 }
 
+function shouldIgnoreEntry(rootDir, currentDir, entry) {
+  if (entry.isSymbolicLink()) return true;
+  if (entry.isDirectory()) {
+    return shouldIgnoreSitesDir(rootDir, currentDir, entry.name);
+  }
+  if (entry.isFile()) {
+    return isIgnoredFileName(entry.name);
+  }
+  return true;
+}
+
+function removeIfIncompatibleType(destPath, expectDirectory) {
+  let stat;
+  try {
+    stat = fs.lstatSync(destPath);
+  } catch {
+    return;
+  }
+  if (expectDirectory && !stat.isDirectory()) {
+    fs.rmSync(destPath, { force: true });
+  } else if (!expectDirectory && (stat.isDirectory() || stat.isSymbolicLink())) {
+    fs.rmSync(destPath, { recursive: true, force: true });
+  }
+}
+
 /**
  * Mirror host-mounted sites/ into container-local sites/, skipping node_modules,
- * .git, .vite, and Vite dist/ directories so Linux container dependencies stay
- * isolated from host macOS/Windows node_modules.
+ * .git, .vite, editor swap files, and Vite dist/ directories while preserving
+ * legitimate hidden site inputs (.env*, .well-known, etc.) and handling
+ * file<->directory replacements safely.
  */
 export function syncHostSitesDir(
   hostRoot,
@@ -41,23 +77,33 @@ export function syncHostSitesDir(
     return;
   }
 
-  fs.mkdirSync(currentTarget, { recursive: true });
+  try {
+    removeIfIncompatibleType(currentTarget, true);
+    fs.mkdirSync(currentTarget, { recursive: true });
+  } catch (err) {
+    console.error(`[dev] Failed to prepare mirror directory ${currentTarget}: ${err.message}`);
+    return;
+  }
+
   const seenNames = new Set();
 
   for (const entry of hostEntries) {
-    if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
-    if (entry.isDirectory() && shouldIgnoreSitesDir(hostRoot, currentHost, entry.name)) {
-      continue;
-    }
+    if (shouldIgnoreEntry(hostRoot, currentHost, entry)) continue;
 
     seenNames.add(entry.name);
     const srcPath = path.join(currentHost, entry.name);
     const destPath = path.join(currentTarget, entry.name);
 
     if (entry.isDirectory()) {
-      syncHostSitesDir(hostRoot, targetRoot, srcPath, destPath);
+      try {
+        removeIfIncompatibleType(destPath, true);
+        syncHostSitesDir(hostRoot, targetRoot, srcPath, destPath);
+      } catch (err) {
+        console.error(`[dev] Failed to mirror directory ${srcPath}: ${err.message}`);
+      }
     } else if (entry.isFile()) {
       try {
+        removeIfIncompatibleType(destPath, false);
         const srcStat = fs.statSync(srcPath);
         let shouldCopy = true;
         try {
@@ -112,10 +158,9 @@ function snapshotDir(rootDir, currentDir = rootDir, result = new Map()) {
   }
 
   for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
+    if (shouldIgnoreEntry(rootDir, currentDir, entry)) continue;
     const fullPath = path.join(currentDir, entry.name);
     if (entry.isDirectory()) {
-      if (shouldIgnoreSitesDir(rootDir, currentDir, entry.name)) continue;
       snapshotDir(rootDir, fullPath, result);
     } else if (entry.isFile()) {
       try {

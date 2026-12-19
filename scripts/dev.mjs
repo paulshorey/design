@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { discoverSites, resolveMinisite } from '../server/sites.mjs';
-import { shouldIgnoreSitesDir, syncHostSitesDir } from '../server/watcher.mjs';
+import { syncHostSitesDir } from '../server/watcher.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -22,13 +22,16 @@ function parsePositiveMs(raw, fallback, min = 100) {
 const GATEWAY_PORT = Number(process.env.PORT || 3000);
 const MARKETING_PORT = Number(process.env.MARKETING_PORT || 5173);
 const WATCH_INTERVAL_MS = parsePositiveMs(process.env.WATCH_INTERVAL_MS, 500);
+const VITE_READY_TIMEOUT_MS = parsePositiveMs(process.env.VITE_READY_TIMEOUT_MS, 15000, 1000);
 const HOST_SITES_DIR = process.env.HOST_SITES_DIR ? path.resolve(process.env.HOST_SITES_DIR) : '';
 
 const PROXIES_FILE = path.join(os.tmpdir(), `noslop-dev-proxies-${process.pid}.json`);
+const DEP_SIG_MARKER = '.noslop-dep-sig';
 
 let shuttingDown = false;
 let nextPort = MARKETING_PORT + 1;
 let proxyRevision = 0;
+let siteGeneration = 0;
 
 let marketingChild = null;
 let gatewayChild = null;
@@ -42,10 +45,12 @@ let syncInProgress = false;
  * Per-minisite supervisor state:
  * status: 'installing' | 'starting' | 'ready' | 'error'
  * @type {Map<string, {
+ *   generation: number,
  *   status: 'installing' | 'starting' | 'ready' | 'error',
  *   siteDir: string,
  *   configSig: string,
  *   depSig: string,
+ *   stopping?: boolean,
  *   port?: number,
  *   url?: string,
  *   child?: import('node:child_process').ChildProcess,
@@ -76,7 +81,7 @@ function writeProxiesFile() {
 }
 
 function getMinisiteConfigSignature(siteDir) {
-  const files = ['package.json', 'vite.config.js', 'vite.config.ts', 'vite.config.mjs'];
+  const files = ['package.json', 'vite.config.js', 'vite.config.ts', 'vite.config.mjs', 'index.html'];
   return files
     .map((f) => {
       try {
@@ -133,19 +138,104 @@ function hasDeclaredDeps(pkg) {
   );
 }
 
-function areDeclaredDepsPresent(siteDir, pkg) {
+function parseSemver(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || '').trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareSemver(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+/**
+ * Conservative semver matcher for common package.json specifiers (exact, ^, ~, >=, *).
+ * Returns false on unrecognized ranges so pnpm performs authoritative reconciliation.
+ */
+function satisfiesSimpleRange(installedVersion, rawSpec) {
+  const spec = String(rawSpec || '').trim();
+  if (!spec || spec === '*' || spec === 'latest') return Boolean(parseSemver(installedVersion));
+
+  const inst = parseSemver(installedVersion);
+  if (!inst) return false;
+
+  if (spec.startsWith('^')) {
+    const min = parseSemver(spec.slice(1));
+    if (!min) return false;
+    if (compareSemver(inst, min) < 0) return false;
+    if (min[0] > 0) return inst[0] === min[0];
+    if (min[1] > 0) return inst[0] === 0 && inst[1] === min[1];
+    return inst[0] === 0 && inst[1] === 0 && inst[2] === min[2];
+  }
+
+  if (spec.startsWith('~')) {
+    const min = parseSemver(spec.slice(1));
+    if (!min) return false;
+    return compareSemver(inst, min) >= 0 && inst[0] === min[0] && inst[1] === min[1];
+  }
+
+  if (spec.startsWith('>=')) {
+    const min = parseSemver(spec.slice(2));
+    if (!min) return false;
+    return compareSemver(inst, min) >= 0;
+  }
+
+  const exact = parseSemver(spec);
+  if (exact && spec === `${exact[0]}.${exact[1]}.${exact[2]}`) {
+    return compareSemver(inst, exact) === 0;
+  }
+
+  return false;
+}
+
+function areDeclaredDepsSatisfied(siteDir, pkg) {
   if (!pkg) return true;
   const required = {
     ...(pkg.dependencies || {}),
     ...(pkg.devDependencies || {}),
   };
-  for (const depName of Object.keys(required)) {
-    const depPath = path.join(siteDir, 'node_modules', ...depName.split('/'));
-    if (!fs.existsSync(depPath)) {
+  for (const [depName, spec] of Object.entries(required)) {
+    const depPkgPath = path.join(siteDir, 'node_modules', ...depName.split('/'), 'package.json');
+    try {
+      const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf8'));
+      if (!satisfiesSimpleRange(depPkg.version, spec)) {
+        return false;
+      }
+    } catch {
       return false;
     }
   }
   return true;
+}
+
+function readPersistedDepSig(siteDir) {
+  try {
+    return fs.readFileSync(path.join(siteDir, 'node_modules', DEP_SIG_MARKER), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function writePersistedDepSig(siteDir, depSig) {
+  try {
+    const nmDir = path.join(siteDir, 'node_modules');
+    if (fs.existsSync(nmDir)) {
+      fs.writeFileSync(path.join(nmDir, DEP_SIG_MARKER), depSig);
+    }
+  } catch {
+    // ignore marker write errors
+  }
+}
+
+function clearPersistedDepSig(siteDir) {
+  try {
+    fs.rmSync(path.join(siteDir, 'node_modules', DEP_SIG_MARKER), { force: true });
+  } catch {
+    // ignore
+  }
 }
 
 function spawnChild(name, cmd, args, extraEnv = {}, cwd = ROOT_DIR) {
@@ -284,7 +374,11 @@ function resolveViteCommand(site, port) {
   return null;
 }
 
-function probeHttpOnce(port, urlPath) {
+/**
+ * Probe the Vite entry route and verify a 2xx response containing Vite's HMR client script.
+ * Prevents declaring readiness on 404 (missing index.html), 500 (broken transform), or an unrelated service.
+ */
+function probeViteAppOnce(port, urlPath) {
   return new Promise((resolve) => {
     const req = http.request(
       {
@@ -292,18 +386,30 @@ function probeHttpOnce(port, urlPath) {
         port,
         path: urlPath,
         method: 'GET',
-        timeout: 1000,
+        headers: { accept: 'text/html' },
+        timeout: 1500,
       },
       (res) => {
-        res.resume();
-        resolve(res.statusCode || 0);
+        const statusCode = res.statusCode || 0;
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          if (body.length < 8192) {
+            body += chunk.slice(0, 8192 - body.length);
+          }
+        });
+        res.on('end', () => {
+          const isViteHtml = statusCode >= 200 && statusCode < 300 && body.includes('@vite/client');
+          resolve({ ready: isViteHtml, statusCode });
+        });
+        res.on('error', () => resolve({ ready: false, statusCode }));
       },
     );
     req.on('timeout', () => {
       req.destroy();
-      resolve(0);
+      resolve({ ready: false, statusCode: 0 });
     });
-    req.on('error', () => resolve(0));
+    req.on('error', () => resolve({ ready: false, statusCode: 0 }));
     req.end();
   });
 }
@@ -315,8 +421,10 @@ function delay(ms) {
   });
 }
 
-async function waitForViteReady(site, port, child, timeoutMs = 15000) {
+async function waitForViteReady(site, port, child, timeoutMs = VITE_READY_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
+  let lastStatus = 0;
+
   while (Date.now() < deadline) {
     if (shuttingDown) return { ok: false, reason: 'Shutting down' };
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -326,9 +434,12 @@ async function waitForViteReady(site, port, child, timeoutMs = 15000) {
       };
     }
 
-    const status = await probeHttpOnce(port, site.urlPath);
-    if (status > 0) {
-      // Confirm our managed child is still running after probe (guards against EADDRINUSE race)
+    const probe = await probeViteAppOnce(port, site.urlPath);
+    if (probe.statusCode > 0) {
+      lastStatus = probe.statusCode;
+    }
+
+    if (probe.ready) {
       if (child.exitCode === null && child.signalCode === null) {
         return { ok: true };
       }
@@ -338,9 +449,14 @@ async function waitForViteReady(site, port, child, timeoutMs = 15000) {
       };
     }
 
-    await delay(150);
+    await delay(200);
   }
-  return { ok: false, reason: `Timed out waiting for Vite on port ${port}` };
+
+  const detail =
+    lastStatus > 0
+      ? `Vite returned HTTP ${lastStatus} on ${site.urlPath} (missing index.html or app error)`
+      : `Timed out waiting for Vite on port ${port}`;
+  return { ok: false, reason: detail };
 }
 
 function runScopedPnpmInstall(site) {
@@ -379,12 +495,17 @@ function runScopedPnpmInstall(site) {
   });
 }
 
-async function launchViteForSite(site, configSig, depSig) {
+async function launchViteForSite(site, configSig, depSig, expectedGen = null) {
   if (shuttingDown) return;
 
+  const gen = expectedGen ?? ++siteGeneration;
+
   const port = await allocateFreePort();
+  if (expectedGen !== null && siteStates.get(site.key)?.generation !== expectedGen) return;
+
   if (!port) {
     siteStates.set(site.key, {
+      generation: gen,
       status: 'error',
       siteDir: site.siteDir,
       configSig,
@@ -400,6 +521,7 @@ async function launchViteForSite(site, configSig, depSig) {
   if (!launch) {
     console.error(`[dev] Could not locate vite binary for ${site.key}`);
     siteStates.set(site.key, {
+      generation: gen,
       status: 'error',
       siteDir: site.siteDir,
       configSig,
@@ -417,10 +539,12 @@ async function launchViteForSite(site, configSig, depSig) {
   const child = spawnChild(`site:${site.key}`, launch.cmd, launch.args, {}, launch.cwd);
 
   const stateEntry = {
+    generation: gen,
     status: 'starting',
     siteDir: site.siteDir,
     configSig,
     depSig,
+    stopping: false,
     port,
     url,
     startedAt,
@@ -432,7 +556,7 @@ async function launchViteForSite(site, configSig, depSig) {
 
   child.on('exit', (code, signal) => {
     const current = siteStates.get(site.key);
-    if (current?.child !== child) return;
+    if (current?.child !== child || current.stopping) return;
 
     if (shuttingDown) {
       siteStates.delete(site.key);
@@ -450,11 +574,13 @@ async function launchViteForSite(site, configSig, depSig) {
     const latestDepSig = getDepsSignature(pkg);
 
     // If startup failed rapidly, invalidate cached dep verification so missing deps trigger reinstall on retry
-    if (Date.now() - startedAt < 5000 && pkg && !areDeclaredDepsPresent(site.siteDir, pkg)) {
+    if (Date.now() - startedAt < 5000 && pkg && !areDeclaredDepsSatisfied(site.siteDir, pkg)) {
       installedDepSignatures.delete(site.key);
+      clearPersistedDepSig(site.siteDir);
     }
 
     siteStates.set(site.key, {
+      generation: gen,
       status: 'error',
       siteDir: site.siteDir,
       configSig: latestConfigSig,
@@ -467,7 +593,7 @@ async function launchViteForSite(site, configSig, depSig) {
 
   const probe = await waitForViteReady(site, port, child);
   const current = siteStates.get(site.key);
-  if (current?.child !== child) return;
+  if (current?.generation !== gen || current?.child !== child || current.stopping) return;
 
   if (probe.ok) {
     current.status = 'ready';
@@ -476,9 +602,11 @@ async function launchViteForSite(site, configSig, depSig) {
     writeProxiesFile();
   } else {
     console.error(`[dev] Vite dev server failed readiness for ${site.key}: ${probe.reason}`);
+    current.stopping = true;
     await killChildWithFallback(child, 1000);
-    if (siteStates.get(site.key)?.child === child) {
+    if (siteStates.get(site.key)?.generation === gen) {
       siteStates.set(site.key, {
+        generation: gen,
         status: 'error',
         siteDir: site.siteDir,
         configSig: getMinisiteConfigSignature(site.siteDir),
@@ -492,7 +620,9 @@ async function launchViteForSite(site, configSig, depSig) {
 }
 
 function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
+  const gen = ++siteGeneration;
   siteStates.set(site.key, {
+    generation: gen,
     status: 'installing',
     siteDir: site.siteDir,
     configSig,
@@ -505,7 +635,7 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
     if (shuttingDown) return;
 
     const current = siteStates.get(site.key);
-    if (!current || current.status !== 'installing') return;
+    if (!current || current.generation !== gen || current.status !== 'installing') return;
 
     const latestSite = resolveMinisite(SITES_DIR, site.client, site.design);
     if (!latestSite || latestSite.type !== 'vite') {
@@ -517,6 +647,7 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
     const latestPkgInfo = readPackageJson(latestSite.siteDir);
     if (!latestPkgInfo.valid) {
       siteStates.set(site.key, {
+        generation: gen,
         status: 'error',
         siteDir: latestSite.siteDir,
         configSig: getMinisiteConfigSignature(latestSite.siteDir),
@@ -529,11 +660,10 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
     }
 
     const latestDepSig = getDepsSignature(latestPkgInfo.pkg);
-    const latestConfigSig = getMinisiteConfigSignature(latestSite.siteDir);
     const result = await runScopedPnpmInstall(latestSite);
 
     if (shuttingDown) return;
-    if (siteStates.get(site.key)?.status !== 'installing') return;
+    if (siteStates.get(site.key)?.generation !== gen) return;
 
     const verifyPkgInfo = readPackageJson(latestSite.siteDir);
     const verifiedDepSig = verifyPkgInfo.valid ? getDepsSignature(verifyPkgInfo.pkg) : '';
@@ -542,17 +672,18 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
       result.ok &&
       verifyPkgInfo.valid &&
       !depsChangedMidInstall &&
-      areDeclaredDepsPresent(latestSite.siteDir, verifyPkgInfo.pkg);
+      areDeclaredDepsSatisfied(latestSite.siteDir, verifyPkgInfo.pkg);
 
     if (!depsOk) {
       installedDepSignatures.delete(site.key);
+      clearPersistedDepSig(latestSite.siteDir);
       if (depsChangedMidInstall) {
-        // package.json changed while installing; re-run immediately on the next tick
         siteStates.delete(site.key);
         writeProxiesFile();
         return;
       }
       siteStates.set(site.key, {
+        generation: gen,
         status: 'error',
         siteDir: latestSite.siteDir,
         configSig: getMinisiteConfigSignature(latestSite.siteDir),
@@ -565,7 +696,13 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
     }
 
     installedDepSignatures.set(site.key, verifiedDepSig);
-    await launchViteForSite(latestSite, getMinisiteConfigSignature(latestSite.siteDir), verifiedDepSig);
+    writePersistedDepSig(latestSite.siteDir, verifiedDepSig);
+    await launchViteForSite(
+      latestSite,
+      getMinisiteConfigSignature(latestSite.siteDir),
+      verifiedDepSig,
+      gen,
+    );
   });
 }
 
@@ -575,8 +712,25 @@ function seedInstalledDepSignatures() {
     const full = resolveMinisite(SITES_DIR, entry.client, entry.design);
     if (!full || full.type !== 'vite') continue;
     const { valid, pkg } = readPackageJson(full.siteDir);
-    if (valid && pkg && areDeclaredDepsPresent(full.siteDir, pkg)) {
-      installedDepSignatures.set(full.key, getDepsSignature(pkg));
+    if (!valid) continue;
+
+    const depSig = getDepsSignature(pkg);
+    if (!hasDeclaredDeps(pkg)) {
+      installedDepSignatures.set(full.key, depSig);
+      continue;
+    }
+
+    const persisted = readPersistedDepSig(full.siteDir);
+    if (persisted && persisted !== depSig) {
+      // Manifest changed since the last verified dev install — force reconciliation
+      continue;
+    }
+
+    if (areDeclaredDepsSatisfied(full.siteDir, pkg)) {
+      installedDepSignatures.set(full.key, depSig);
+      if (!persisted) {
+        writePersistedDepSig(full.siteDir, depSig);
+      }
     }
   }
 }
@@ -602,6 +756,7 @@ async function syncViteMinisites() {
     for (const [key, state] of Array.from(siteStates.entries())) {
       if (!desired.has(key)) {
         console.log(`[dev] Stopping removed Vite minisite ${key}`);
+        state.stopping = true;
         siteStates.delete(key);
         installedDepSignatures.delete(key);
         removedAny = true;
@@ -625,9 +780,11 @@ async function syncViteMinisites() {
       if (!pkgInfo.valid) {
         if (!existing || existing.status !== 'error' || existing.configSig !== configSig) {
           if (existing?.child) {
+            existing.stopping = true;
             await killChildWithFallback(existing.child, 1500);
           }
           siteStates.set(key, {
+            generation: ++siteGeneration,
             status: 'error',
             siteDir: full.siteDir,
             configSig,
@@ -644,7 +801,7 @@ async function syncViteMinisites() {
       const needsInstall =
         hasDeclaredDeps(pkgInfo.pkg) &&
         (installedDepSignatures.get(key) !== depSig ||
-          !areDeclaredDepsPresent(full.siteDir, pkgInfo.pkg));
+          !areDeclaredDepsSatisfied(full.siteDir, pkgInfo.pkg));
 
       if (existing) {
         if (existing.status === 'installing' || existing.status === 'starting') {
@@ -652,11 +809,18 @@ async function syncViteMinisites() {
         }
 
         if (existing.status === 'ready') {
-          if (needsInstall) {
-            console.log(`[dev] Dependencies changed for ${key} — reinstalling and restarting Vite...`);
+          if (needsInstall || existing.depSig !== depSig) {
+            console.log(`[dev] Dependencies changed for ${key} — reconciling and restarting Vite...`);
+            existing.stopping = true;
             siteStates.delete(key);
             await killChildWithFallback(existing.child, 1500);
-            enqueueSiteInstallAndLaunch(full, configSig, depSig);
+            if (needsInstall) {
+              enqueueSiteInstallAndLaunch(full, configSig, depSig);
+            } else {
+              installedDepSignatures.set(key, depSig);
+              writePersistedDepSig(full.siteDir, depSig);
+              void launchViteForSite(full, configSig, depSig);
+            }
           }
           continue;
         }
@@ -725,8 +889,14 @@ async function restartGateway() {
 
   if (shuttingDown) return;
 
+  const hadPending = gatewayRestartPending;
   gatewayRestartPending = false;
   startGateway();
+
+  if (hadPending) {
+    // Re-check immediately in case another save happened right as the replacement spawned
+    watchServerFiles();
+  }
 }
 
 function snapshotServerFiles() {
@@ -775,6 +945,7 @@ async function shutdown() {
   if (marketingChild) stops.push(killChildWithFallback(marketingChild, 1500));
   if (activeInstallChild) stops.push(killChildWithFallback(activeInstallChild, 1500));
   for (const state of siteStates.values()) {
+    state.stopping = true;
     if (state.child) stops.push(killChildWithFallback(state.child, 1500));
   }
 
@@ -795,7 +966,11 @@ process.on('SIGTERM', () => void shutdown());
 
 if (HOST_SITES_DIR) {
   console.log(`[dev] Syncing host sites from ${HOST_SITES_DIR} -> ${SITES_DIR} (isolating node_modules)`);
-  syncHostSitesDir(HOST_SITES_DIR, SITES_DIR);
+  try {
+    syncHostSitesDir(HOST_SITES_DIR, SITES_DIR);
+  } catch (err) {
+    console.error(`[dev] Initial host sites sync error: ${err.message}`);
+  }
 }
 
 seedInstalledDepSignatures();
@@ -806,7 +981,11 @@ startGateway();
 
 const watchTimer = setInterval(() => {
   if (HOST_SITES_DIR) {
-    syncHostSitesDir(HOST_SITES_DIR, SITES_DIR);
+    try {
+      syncHostSitesDir(HOST_SITES_DIR, SITES_DIR);
+    } catch (err) {
+      console.error(`[dev] Host sites sync error: ${err.message}`);
+    }
   }
   void syncViteMinisites();
   watchServerFiles();

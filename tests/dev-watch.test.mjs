@@ -185,41 +185,70 @@ test('shouldIgnoreSitesDir ignores Vite dist but watches static root: dist', () 
   }
 });
 
-test('syncHostSitesDir isolates host/container node_modules while mirroring static dist and pruning removals', () => {
+test('syncHostSitesDir isolates node_modules, preserves hidden site inputs, and handles file<->dir swaps', () => {
   const tempBase = fs.mkdtempSync(path.join(ROOT_DIR, '.tmp-sync-test-'));
   const hostSites = path.join(tempBase, 'host-sites');
   const containerSites = path.join(tempBase, 'container-sites');
 
   try {
-    // Host has a Vite site with macOS node_modules and a static site served from dist/
     const hostVite = path.join(hostSites, 'c2', 'app1');
     fs.mkdirSync(path.join(hostVite, 'node_modules', 'host-only-pkg'), { recursive: true });
     fs.writeFileSync(path.join(hostVite, 'node_modules', 'host-only-pkg', 'index.js'), 'host');
     fs.writeFileSync(path.join(hostVite, 'vite.config.js'), "export default { base: '/c2/app1/' };\n");
     fs.writeFileSync(path.join(hostVite, 'index.html'), '<h1>v1</h1>');
+    fs.writeFileSync(path.join(hostVite, '.env.development'), 'VITE_BANNER=hello-docker\n');
+    fs.writeFileSync(path.join(hostVite, '.DS_Store'), 'junk');
 
     const hostStaticDist = path.join(hostSites, 'c2', 'staticdist');
-    fs.mkdirSync(path.join(hostStaticDist, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(hostStaticDist, 'dist', '.well-known'), { recursive: true });
     fs.writeFileSync(
       path.join(hostStaticDist, 'site.json'),
       JSON.stringify({ type: 'static', root: 'dist' }),
     );
     fs.writeFileSync(path.join(hostStaticDist, 'dist', 'index.html'), '<h1>static-dist</h1>');
+    fs.writeFileSync(path.join(hostStaticDist, 'dist', '.well-known', 'security.txt'), 'Contact: test');
+    fs.writeFileSync(path.join(hostStaticDist, 'dist', 'morph'), 'i-am-a-file');
 
-    // Container already has Linux node_modules for c2/app1
     const containerVite = path.join(containerSites, 'c2', 'app1');
     fs.mkdirSync(path.join(containerVite, 'node_modules', 'linux-only-pkg'), { recursive: true });
     fs.writeFileSync(path.join(containerVite, 'node_modules', 'linux-only-pkg', 'index.js'), 'linux');
 
     syncHostSitesDir(hostSites, containerSites);
 
-    // Host node_modules is NOT copied; container Linux node_modules IS preserved; static dist IS copied
+    // Host node_modules and .DS_Store are NOT copied; container Linux node_modules IS preserved
     assert.equal(fs.existsSync(path.join(containerVite, 'node_modules', 'host-only-pkg')), false);
+    assert.equal(fs.existsSync(path.join(containerVite, '.DS_Store')), false);
     assert.equal(fs.existsSync(path.join(containerVite, 'node_modules', 'linux-only-pkg', 'index.js')), true);
-    assert.equal(fs.readFileSync(path.join(containerVite, 'index.html'), 'utf8'), '<h1>v1</h1>');
+
+    // Legitimate hidden files (.env.development, .well-known/*) and static dist/ ARE mirrored
+    assert.equal(fs.readFileSync(path.join(containerVite, '.env.development'), 'utf8'), 'VITE_BANNER=hello-docker\n');
     assert.equal(
-      fs.readFileSync(path.join(containerSites, 'c2', 'staticdist', 'dist', 'index.html'), 'utf8'),
-      '<h1>static-dist</h1>',
+      fs.readFileSync(path.join(containerSites, 'c2', 'staticdist', 'dist', '.well-known', 'security.txt'), 'utf8'),
+      'Contact: test',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(containerSites, 'c2', 'staticdist', 'dist', 'morph'), 'utf8'),
+      'i-am-a-file',
+    );
+
+    // File -> directory replacement on host mirrors cleanly without throwing
+    const morphPath = path.join(hostStaticDist, 'dist', 'morph');
+    fs.rmSync(morphPath, { force: true });
+    fs.mkdirSync(morphPath, { recursive: true });
+    fs.writeFileSync(path.join(morphPath, 'logo.svg'), '<svg/>');
+    syncHostSitesDir(hostSites, containerSites);
+    assert.equal(
+      fs.readFileSync(path.join(containerSites, 'c2', 'staticdist', 'dist', 'morph', 'logo.svg'), 'utf8'),
+      '<svg/>',
+    );
+
+    // Directory -> file replacement on host mirrors cleanly without throwing
+    fs.rmSync(morphPath, { recursive: true, force: true });
+    fs.writeFileSync(morphPath, 'back-to-file');
+    syncHostSitesDir(hostSites, containerSites);
+    assert.equal(
+      fs.readFileSync(path.join(containerSites, 'c2', 'staticdist', 'dist', 'morph'), 'utf8'),
+      'back-to-file',
     );
 
     // Removing the entire minisite on host removes it (including container node_modules)
@@ -232,7 +261,7 @@ test('syncHostSitesDir isolates host/container node_modules while mirroring stat
   }
 });
 
-test('production mode disables dev endpoints, live-reload injection, and custom watchers', async () => {
+test('production mode disables dev endpoints and static live-reload injection', async () => {
   const prodPort = 3469;
   const child = spawn('node', [path.join(SERVER_DIR, 'index.mjs')], {
     cwd: ROOT_DIR,
@@ -253,13 +282,12 @@ test('production mode disables dev endpoints, live-reload injection, and custom 
       return status === 200 && json.mode === 'production';
     }, { label: 'production gateway startup' });
 
+    // Independent of whether apps/marketing/dist is built, dev endpoints must never return SSE or dev JSON
     const eventsRes = await fetchText(`http://127.0.0.1:${prodPort}/__noslop_events`);
     assert.equal(eventsRes.headers.get('content-type')?.includes('text/event-stream'), false);
-    assert.equal(eventsRes.headers.get('x-noslop-route'), 'marketing:spa');
 
     const statusRes = await fetchText(`http://127.0.0.1:${prodPort}/__noslop_dev_status`);
     assert.equal(statusRes.headers.get('content-type')?.includes('application/json'), false);
-    assert.equal(statusRes.headers.get('x-noslop-route'), 'marketing:spa');
 
     const staticRes = await fetchText(`http://127.0.0.1:${prodPort}/client1/design2/`);
     assert.equal(staticRes.status, 200);
@@ -269,12 +297,19 @@ test('production mode disables dev endpoints, live-reload injection, and custom 
   }
 });
 
-test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry, and WS gateway restart', async () => {
+test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readiness/retry, and WS restart', async () => {
   const gatewayPort = 3461;
   const marketingPort = 5373;
   const occupiedPort = marketingPort + 2; // 5375 (5374 goes to existing client1/design1)
-  const tempClientDir = path.join(SITES_DIR, 'tempclient');
-  const tempServerFile = path.join(SERVER_DIR, '__dev_restart_test.mjs');
+
+  // Unique fixtures owned solely by this test run so existing developer sites/ files are never touched
+  const tempClientDir = fs.mkdtempSync(path.join(SITES_DIR, 'devtest_'));
+  const clientSlug = path.basename(tempClientDir);
+  const tempServerFile = path.join(
+    SERVER_DIR,
+    `__dev_restart_${process.pid}_${crypto.randomBytes(4).toString('hex')}.mjs`,
+  );
+
   const lockfilePath = path.join(ROOT_DIR, 'pnpm-lock.yaml');
   const lockfileBefore = fs.readFileSync(lockfilePath, 'utf8');
 
@@ -292,6 +327,7 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
       PORT: String(gatewayPort),
       MARKETING_PORT: String(marketingPort),
       WATCH_INTERVAL_MS: '250',
+      VITE_READY_TIMEOUT_MS: '2500',
     },
     stdio: 'pipe',
   });
@@ -322,9 +358,10 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
     sse = connectSse(`http://127.0.0.1:${gatewayPort}/__noslop_events`);
     await sse.connected;
 
-    // 2. Static minisite with root: "dist" and spaFallback: true
+    // 2. Static minisite with root: "dist", spaFallback: true, .well-known allowed, .env blocked
+    const staticKey = `${clientSlug}/staticdist`;
     const staticDistDir = path.join(tempClientDir, 'staticdist');
-    fs.mkdirSync(path.join(staticDistDir, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(staticDistDir, 'dist', '.well-known'), { recursive: true });
     fs.writeFileSync(
       path.join(staticDistDir, 'site.json'),
       JSON.stringify({ type: 'static', root: 'dist', spaFallback: true, title: 'Static Dist' }),
@@ -333,21 +370,30 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
       path.join(staticDistDir, 'dist', 'index.html'),
       '<!doctype html><html><body><h1>Static Dist v1</h1></body></html>',
     );
+    fs.writeFileSync(path.join(staticDistDir, 'dist', '.env'), 'SECRET=nope\n');
+    fs.writeFileSync(path.join(staticDistDir, 'dist', '.well-known', 'security.txt'), 'Contact: ok');
 
     await waitFor(
-      () => sse.events.some((e) => e.type === 'sites-changed' && e.sites?.includes('tempclient/staticdist')),
-      { label: 'SSE sites-changed for tempclient/staticdist' },
+      () => sse.events.some((e) => e.type === 'sites-changed' && e.sites?.includes(staticKey)),
+      { label: `SSE sites-changed for ${staticKey}` },
     );
 
-    const staticRootRes = await fetchText(`http://127.0.0.1:${gatewayPort}/tempclient/staticdist/`);
+    const staticRootRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/`);
     assert.equal(staticRootRes.status, 200);
     assert.match(staticRootRes.text, /Static Dist v1/);
     assert.match(staticRootRes.text, /\/__noslop_events/);
 
-    const staticSpaRes = await fetchText(`http://127.0.0.1:${gatewayPort}/tempclient/staticdist/nested/page`);
+    const staticSpaRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/nested/page`);
     assert.equal(staticSpaRes.status, 200);
     assert.match(staticSpaRes.text, /Static Dist v1/);
     assert.match(staticSpaRes.text, /\/__noslop_events/);
+
+    const envRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.env`);
+    assert.equal(envRes.status, 404);
+
+    const wellKnownRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.well-known/security.txt`);
+    assert.equal(wellKnownRes.status, 200);
+    assert.equal(wellKnownRes.text, 'Contact: ok');
 
     const beforeEditLen = sse.events.length;
     fs.writeFileSync(
@@ -358,7 +404,7 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
       () =>
         sse.events
           .slice(beforeEditLen)
-          .some((e) => e.type === 'static-changed' && e.siteKey === 'tempclient/staticdist'),
+          .some((e) => e.type === 'static-changed' && e.siteKey === staticKey),
       { label: 'SSE static-changed for static root: dist edit' },
     );
     assert.equal(
@@ -366,27 +412,29 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
       false,
     );
 
-    // 3. New Vite minisite with declared dependency + port collision avoidance + lockfile untouched
+    // 3. New Vite minisite with stale installed version + port collision avoidance + lockfile untouched
+    const viteKey = `${clientSlug}/vitedemo`;
     const viteDemoDir = path.join(tempClientDir, 'vitedemo');
-    fs.mkdirSync(viteDemoDir, { recursive: true });
+    fs.mkdirSync(path.join(viteDemoDir, 'node_modules', 'vite'), { recursive: true });
+    // Plant an incompatible stale version (0.0.1 vs ^6.2.0) to verify supervisor reconciles it via pnpm
     fs.writeFileSync(
-      path.join(viteDemoDir, 'site.json'),
-      JSON.stringify({ type: 'vite', title: 'Dynamic Vite Demo' }),
+      path.join(viteDemoDir, 'node_modules', 'vite', 'package.json'),
+      JSON.stringify({ name: 'vite', version: '0.0.1' }),
     );
+    fs.writeFileSync(path.join(viteDemoDir, 'site.json'), JSON.stringify({ type: 'vite', title: 'Dynamic Vite Demo' }));
     fs.writeFileSync(
       path.join(viteDemoDir, 'package.json'),
       JSON.stringify({
-        name: '@noslop/tempclient-vitedemo',
+        name: `@noslop/${clientSlug}-vitedemo`,
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
         devDependencies: { vite: '^6.2.0' },
       }),
     );
-    // Deliberately omit strictPort in vite.config.js to verify supervisor enforces --strictPort and skips occupiedPort
     fs.writeFileSync(
       path.join(viteDemoDir, 'vite.config.js'),
-      "export default { base: '/tempclient/vitedemo/' };\n",
+      `export default { base: '/${viteKey}/' };\n`,
     );
     fs.writeFileSync(
       path.join(viteDemoDir, 'index.html'),
@@ -395,59 +443,66 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
 
     await waitFor(async () => {
       const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return json.devSites?.['tempclient/vitedemo']?.status === 'ready';
-    }, { timeoutMs: 30000, label: 'tempclient/vitedemo ready' });
+      return json.devSites?.[viteKey]?.status === 'ready';
+    }, { timeoutMs: 30000, label: `${viteKey} ready` });
+
+    const installedVitePkg = JSON.parse(
+      fs.readFileSync(path.join(viteDemoDir, 'node_modules', 'vite', 'package.json'), 'utf8'),
+    );
+    assert.equal(installedVitePkg.version.startsWith('6.'), true);
 
     const viteStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`)).json;
-    assert.notEqual(viteStatus.devSites['tempclient/vitedemo'].port, occupiedPort);
+    assert.notEqual(viteStatus.devSites[viteKey].port, occupiedPort);
 
-    const viteRes = await fetchText(`http://127.0.0.1:${gatewayPort}/tempclient/vitedemo/`);
+    const viteRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${viteKey}/`);
     assert.equal(viteRes.status, 200);
     assert.match(viteRes.text, /Dynamic Vite OK/);
     assert.equal(viteRes.text.includes('UNRELATED_SERVICE'), false);
     assert.equal(fs.readFileSync(lockfilePath, 'utf8'), lockfileBefore);
 
-    // 4. Invalid Vite config -> 503 dev error status -> automatic recovery after fix
-    const brokenDir = path.join(tempClientDir, 'brokenvite');
-    fs.mkdirSync(brokenDir, { recursive: true });
-    fs.writeFileSync(path.join(brokenDir, 'site.json'), JSON.stringify({ type: 'vite' }));
-    fs.writeFileSync(path.join(brokenDir, 'vite.config.js'), 'export default {{{ BROKEN_SYNTAX;\n');
+    // 4. Vite returning HTTP 404 (missing index.html) stays unready -> error -> recovers when index.html added
+    const noIndexKey = `${clientSlug}/noindex`;
+    const noIndexDir = path.join(tempClientDir, 'noindex');
+    fs.mkdirSync(noIndexDir, { recursive: true });
+    fs.writeFileSync(path.join(noIndexDir, 'site.json'), JSON.stringify({ type: 'vite' }));
     fs.writeFileSync(
-      path.join(brokenDir, 'index.html'),
-      '<!doctype html><html><body><h1>Recovered Vite OK</h1></body></html>',
+      path.join(noIndexDir, 'vite.config.js'),
+      `export default { base: '/${noIndexKey}/' };\n`,
     );
 
     await waitFor(async () => {
       const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return json.devSites?.['tempclient/brokenvite']?.status === 'error';
-    }, { timeoutMs: 15000, label: 'brokenvite error status' });
+      return json.devSites?.[noIndexKey]?.status === 'error';
+    }, { timeoutMs: 12000, label: `${noIndexKey} fails readiness on 404` });
 
-    const errPage = await fetchText(`http://127.0.0.1:${gatewayPort}/tempclient/brokenvite/`);
-    assert.equal(errPage.status, 503);
-    assert.match(errPage.text, /DEV \/ error/);
+    const statusPageRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${noIndexKey}/`);
+    assert.equal(statusPageRes.status, 503);
+    assert.match(statusPageRes.text, /DEV \/ error/);
+    // Verify 503 status page reconciles against /__noslop_dev_status on load/reconnect
+    assert.match(statusPageRes.text, /\/__noslop_dev_status/);
 
     fs.writeFileSync(
-      path.join(brokenDir, 'vite.config.js'),
-      "export default { base: '/tempclient/brokenvite/' };\n",
+      path.join(noIndexDir, 'index.html'),
+      '<!doctype html><html><body><h1>Added Index OK</h1></body></html>',
     );
-
     await waitFor(async () => {
       const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return json.devSites?.['tempclient/brokenvite']?.status === 'ready';
-    }, { timeoutMs: 15000, label: 'brokenvite recovery to ready' });
+      return json.devSites?.[noIndexKey]?.status === 'ready';
+    }, { timeoutMs: 12000, label: `${noIndexKey} recovers after adding index.html` });
 
-    const recoveredRes = await fetchText(`http://127.0.0.1:${gatewayPort}/tempclient/brokenvite/`);
-    assert.equal(recoveredRes.status, 200);
-    assert.match(recoveredRes.text, /Recovered Vite OK/);
+    const addedIndexRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${noIndexKey}/`);
+    assert.equal(addedIndexRes.status, 200);
+    assert.match(addedIndexRes.text, /Added Index OK/);
 
     // 5. Dependency install failure with partial node_modules -> fix package.json -> recovery
+    const depFailKey = `${clientSlug}/depfail`;
     const depFailDir = path.join(tempClientDir, 'depfail');
     fs.mkdirSync(path.join(depFailDir, 'node_modules', 'partial-dir'), { recursive: true });
     fs.writeFileSync(path.join(depFailDir, 'site.json'), JSON.stringify({ type: 'vite' }));
     fs.writeFileSync(
       path.join(depFailDir, 'package.json'),
       JSON.stringify({
-        name: '@noslop/tempclient-depfail',
+        name: `@noslop/${clientSlug}-depfail`,
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
@@ -456,7 +511,7 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
     );
     fs.writeFileSync(
       path.join(depFailDir, 'vite.config.js'),
-      "export default { base: '/tempclient/depfail/' };\n",
+      `export default { base: '/${depFailKey}/' };\n`,
     );
     fs.writeFileSync(
       path.join(depFailDir, 'index.html'),
@@ -465,13 +520,13 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
 
     await waitFor(async () => {
       const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return json.devSites?.['tempclient/depfail']?.status === 'error';
-    }, { timeoutMs: 25000, label: 'depfail error status' });
+      return json.devSites?.[depFailKey]?.status === 'error';
+    }, { timeoutMs: 25000, label: `${depFailKey} error status` });
 
     fs.writeFileSync(
       path.join(depFailDir, 'package.json'),
       JSON.stringify({
-        name: '@noslop/tempclient-depfail',
+        name: `@noslop/${clientSlug}-depfail`,
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
@@ -481,10 +536,10 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
 
     await waitFor(async () => {
       const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return json.devSites?.['tempclient/depfail']?.status === 'ready';
-    }, { timeoutMs: 30000, label: 'depfail recovery to ready' });
+      return json.devSites?.[depFailKey]?.status === 'ready';
+    }, { timeoutMs: 30000, label: `${depFailKey} recovery to ready` });
 
-    const depRecoveredRes = await fetchText(`http://127.0.0.1:${gatewayPort}/tempclient/depfail/`);
+    const depRecoveredRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${depFailKey}/`);
     assert.equal(depRecoveredRes.status, 200);
     assert.match(depRecoveredRes.text, /Dep Recovery OK/);
 
@@ -498,18 +553,14 @@ test('full dev mode: static SPA/dist reload, Vite discovery/port-collision/retry
       return status === 200 && json.bootId && json.bootId !== bootBefore;
     }, { timeoutMs: 10000, label: 'gateway restart with active WebSocket' });
 
-    // 7. Removing tempclient stops dynamic Vite servers and restores 404
+    // 7. Removing unique temp client dir stops dynamic Vite servers and restores 404
     fs.rmSync(tempClientDir, { recursive: true, force: true });
     await waitFor(async () => {
       const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return (
-        !json.devSites?.['tempclient/vitedemo'] &&
-        !json.devSites?.['tempclient/brokenvite'] &&
-        !json.devSites?.['tempclient/depfail']
-      );
+      return !json.devSites?.[viteKey] && !json.devSites?.[noIndexKey] && !json.devSites?.[depFailKey];
     }, { timeoutMs: 10000, label: 'removed minisites pruned from dev status' });
 
-    const goneRes = await fetchText(`http://127.0.0.1:${gatewayPort}/tempclient/vitedemo/`);
+    const goneRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${viteKey}/`);
     assert.equal(goneRes.status, 404);
   } finally {
     sse?.close();

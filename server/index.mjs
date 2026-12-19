@@ -159,7 +159,7 @@ function pollProxyRegistryChanges() {
     const nextSig = next ? `${next.status}:${next.url || ''}:${next.message || ''}` : '';
     if (prevSig !== nextSig) {
       changedKeys.push(key);
-      if (next?.status === 'ready' && prev?.status !== 'ready') {
+      if (next?.status === 'ready' && (prev?.status !== 'ready' || prev?.url !== next?.url)) {
         newlyReady.push(key);
       }
     }
@@ -284,25 +284,84 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
   </style>
 </head>
 <body>
-  <main>
-    <div class="code">DEV / ${escapeHtml(status)}</div>
-    <h1>${escapeHtml(heading)}</h1>
-    <p>${escapeHtml(detail)}</p>
+  <main id="dev-status-main">
+    <div class="code" id="dev-status-code">DEV / ${escapeHtml(status)}</div>
+    <h1 id="dev-status-heading">${escapeHtml(heading)}</h1>
+    <p id="dev-status-detail">${escapeHtml(detail)}</p>
     <p>Site: <code>sites/${escapeHtml(site.key)}/</code></p>
     <p><a href="/${escapeHtml(site.client)}">Back to /${escapeHtml(site.client)}</a></p>
   </main>
   <script>
   (() => {
-    if (typeof EventSource === 'undefined') return;
-    const es = new EventSource('/__noslop_events');
-    es.onmessage = (event) => {
+    const siteKey = ${safeKey};
+    const siteTitle = ${JSON.stringify(site.title)};
+    let reloading = false;
+
+    function updateStatusUi(entry) {
+      if (!entry) return;
+      const st = entry.status || 'starting';
+      const isErr = st === 'error';
+      const mainEl = document.getElementById('dev-status-main');
+      const codeEl = document.getElementById('dev-status-code');
+      const headingEl = document.getElementById('dev-status-heading');
+      const detailEl = document.getElementById('dev-status-detail');
+      if (mainEl) mainEl.style.borderTopColor = isErr ? '#d9381e' : '#111110';
+      if (codeEl) {
+        codeEl.textContent = 'DEV / ' + st;
+        codeEl.style.color = isErr ? '#d9381e' : '#4a4945';
+      }
+      if (headingEl) {
+        headingEl.textContent =
+          st === 'installing'
+            ? 'Installing dependencies for ' + siteTitle + '…'
+            : isErr
+              ? siteTitle + ' failed to start'
+              : 'Starting Vite dev server for ' + siteTitle + '…';
+      }
+      if (detailEl && entry.message) {
+        detailEl.textContent = entry.message;
+      }
+    }
+
+    async function reconcile() {
+      if (reloading) return;
       try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'site-ready' && msg.siteKey === ${safeKey}) {
+        const res = await fetch('/__noslop_dev_status', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const entry = data.devSites && data.devSites[siteKey];
+        if (entry && entry.status === 'ready') {
+          reloading = true;
           window.location.reload();
+          return;
+        }
+        if (entry) {
+          updateStatusUi(entry);
         }
       } catch {}
-    };
+    }
+
+    reconcile();
+    const poll = setInterval(reconcile, 2000);
+
+    if (typeof EventSource !== 'undefined') {
+      const es = new EventSource('/__noslop_events');
+      es.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'site-ready' && msg.siteKey === siteKey) {
+            reloading = true;
+            clearInterval(poll);
+            window.location.reload();
+          } else if (
+            msg.type === 'connected' ||
+            (msg.type === 'sites-changed' && (!msg.sites || msg.sites.includes(siteKey)))
+          ) {
+            reconcile();
+          }
+        } catch {}
+      };
+    }
   })();
   </script>
 </body>
@@ -367,6 +426,10 @@ function sendNotFound(res, pathname, parentLink = '/') {
 function getSafeFilePath(rootDir, relativePath) {
   const normalizedRoot = path.resolve(rootDir);
   const cleaned = relativePath.replace(/^\/+/, '');
+  const segments = cleaned.split('/').filter(Boolean);
+  if (segments.some((seg) => seg === '.env' || seg.startsWith('.env.'))) {
+    return null;
+  }
   const candidate = path.resolve(normalizedRoot, cleaned);
   if (candidate !== normalizedRoot && !candidate.startsWith(normalizedRoot + path.sep)) {
     return null;
@@ -698,7 +761,7 @@ function handleUpgrade(req, socket, head) {
     const devRegistrySites = IS_DEV ? getDevProxyRegistry().sites : {};
     const devEntry = devRegistrySites[key];
     if (devEntry?.status === 'ready' && devEntry.url) {
-      proxyWsUpgrade(req, socket, head, devEntry.url);
+      proxyWsUpgrade(req, socket, head, devEntry.url, { closeOnEnd: true });
       return;
     }
 
@@ -706,6 +769,7 @@ function handleUpgrade(req, socket, head) {
     if (site?.type === 'proxy' && site.target) {
       proxyWsUpgrade(req, socket, head, site.target, {
         stripPrefixPath: site.stripPrefix ? `/${site.key}` : '',
+        closeOnEnd: IS_DEV,
       });
       return;
     }
@@ -717,7 +781,7 @@ function handleUpgrade(req, socket, head) {
   }
 
   if (IS_DEV) {
-    proxyWsUpgrade(req, socket, head, MARKETING_DEV_URL);
+    proxyWsUpgrade(req, socket, head, MARKETING_DEV_URL, { closeOnEnd: true });
     return;
   }
 
