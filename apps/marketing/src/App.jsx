@@ -19,27 +19,49 @@ function useSitesCatalog() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/sites')
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        if (!active) return;
-        setState({
-          loading: false,
-          clients: data.clients || [],
-          sites: data.sites || [],
-          mode: data.mode || '',
-          error: null,
+
+    function loadCatalog() {
+      fetch('/api/sites', { cache: 'no-store' })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((data) => {
+          if (!active) return;
+          setState({
+            loading: false,
+            clients: data.clients || [],
+            sites: data.sites || [],
+            mode: data.mode || '',
+            error: null,
+          });
+        })
+        .catch((err) => {
+          if (!active) return;
+          setState((prev) => ({ ...prev, loading: false, error: err.message }));
         });
-      })
-      .catch((err) => {
-        if (!active) return;
-        setState((prev) => ({ ...prev, loading: false, error: err.message }));
-      });
+    }
+
+    loadCatalog();
+
+    let events;
+    if (import.meta.env.DEV && typeof EventSource !== 'undefined') {
+      events = new EventSource('/__noslop_events');
+      events.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'sites-changed') {
+            loadCatalog();
+          }
+        } catch {
+          // ignore malformed event payloads
+        }
+      };
+    }
+
     return () => {
       active = false;
+      events?.close();
     };
   }, []);
 

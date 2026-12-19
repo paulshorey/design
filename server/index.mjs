@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverSites, resolveMinisite } from './sites.mjs';
 import { proxyHttpRequest, proxyWsUpgrade } from './proxy.mjs';
+import { createSitesWatcher } from './watcher.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -13,7 +14,9 @@ const SITES_DIR = path.join(ROOT_DIR, 'sites');
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const MARKETING_DEV_URL = process.env.MARKETING_DEV_URL || '';
-const DEV_SITE_PROXIES = parseJsonEnv(process.env.DEV_SITE_PROXIES);
+const IS_DEV = Boolean(MARKETING_DEV_URL);
+const STATIC_DEV_PROXIES = parseJsonEnv(process.env.DEV_SITE_PROXIES);
+const DEV_SITE_PROXIES_FILE = process.env.DEV_SITE_PROXIES_FILE || '';
 
 const MARKETING_DEV_PREFIXES = new Set([
   '@vite',
@@ -48,6 +51,9 @@ const MIME_TYPES = {
   '.map': 'application/json; charset=utf-8',
 };
 
+let cachedProxyFileMtime = -1;
+let cachedFileProxies = {};
+
 function parseJsonEnv(raw) {
   if (!raw) return {};
   try {
@@ -55,6 +61,87 @@ function parseJsonEnv(raw) {
   } catch {
     return {};
   }
+}
+
+function getDevSiteProxies() {
+  if (!DEV_SITE_PROXIES_FILE) {
+    return STATIC_DEV_PROXIES;
+  }
+  try {
+    const stat = fs.statSync(DEV_SITE_PROXIES_FILE);
+    if (stat.mtimeMs !== cachedProxyFileMtime) {
+      cachedFileProxies = JSON.parse(fs.readFileSync(DEV_SITE_PROXIES_FILE, 'utf8'));
+      cachedProxyFileMtime = stat.mtimeMs;
+    }
+    return { ...STATIC_DEV_PROXIES, ...cachedFileProxies };
+  } catch {
+    return STATIC_DEV_PROXIES;
+  }
+}
+
+// Dev-only SSE live-reload hub
+const sseClients = new Set();
+
+function broadcastDevEvent(payload) {
+  if (!IS_DEV || sseClients.size === 0) return;
+  const message = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(message);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+let sitesWatcher = null;
+let sseHeartbeat = null;
+
+if (IS_DEV) {
+  sitesWatcher = createSitesWatcher(SITES_DIR, {
+    intervalMs: Number(process.env.WATCH_INTERVAL_MS || 500),
+    onChange({ catalogChanged, touchedSites }) {
+      if (catalogChanged) {
+        broadcastDevEvent({ type: 'sites-changed', sites: touchedSites });
+      }
+      for (const siteKey of touchedSites) {
+        const [client, design] = siteKey.split('/');
+        const site = resolveMinisite(SITES_DIR, client, design);
+        if (!site || site.type === 'static') {
+          broadcastDevEvent({ type: 'static-changed', siteKey });
+        }
+      }
+    },
+  });
+
+  sseHeartbeat = setInterval(() => {
+    for (const res of sseClients) {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  }, 20000);
+  sseHeartbeat.unref?.();
+}
+
+function buildStaticLiveReloadSnippet(siteKey) {
+  const safeKey = JSON.stringify(siteKey);
+  return `\n<script>
+(() => {
+  if (typeof EventSource === 'undefined') return;
+  const es = new EventSource('/__noslop_events');
+  es.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'static-changed' && msg.siteKey === ${safeKey}) {
+        window.location.reload();
+      }
+    } catch {}
+  };
+})();
+</script>\n`;
 }
 
 function sendJson(res, statusCode, payload) {
@@ -148,12 +235,34 @@ function findStaticFile(rootDir, relativePath) {
   return null;
 }
 
-function streamFile(req, res, filePath, stat, routeLabel) {
+function streamFile(req, res, filePath, stat, routeLabel, liveReloadSiteKey = '') {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   const isHtml = ext === '.html';
+
+  if (IS_DEV && isHtml && liveReloadSiteKey) {
+    const rawHtml = fs.readFileSync(filePath, 'utf8');
+    const snippet = buildStaticLiveReloadSnippet(liveReloadSiteKey);
+    const body = rawHtml.includes('</body>')
+      ? rawHtml.replace('</body>', `${snippet}</body>`)
+      : `${rawHtml}${snippet}`;
+    const buf = Buffer.from(body, 'utf8');
+    res.writeHead(200, {
+      'content-type': contentType,
+      'content-length': buf.length,
+      'cache-control': 'no-store',
+      'x-noslop-route': routeLabel,
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    res.end(buf);
+    return;
+  }
+
   const isImmutableAsset =
-    !isHtml && (filePath.includes(`${path.sep}assets${path.sep}`) && !MARKETING_DEV_URL);
+    !isHtml && filePath.includes(`${path.sep}assets${path.sep}`) && !IS_DEV;
 
   res.writeHead(200, {
     'content-type': contentType,
@@ -182,10 +291,16 @@ function isLikelyPageNavigation(req, relPath) {
   return !accept || accept.includes('text/html') || accept.includes('*/*');
 }
 
-function serveFromDirectory(req, res, rootDir, relPath, { spaFallback, routeLabel, pathname, parentLink }) {
+function serveFromDirectory(
+  req,
+  res,
+  rootDir,
+  relPath,
+  { spaFallback, routeLabel, pathname, parentLink, liveReloadSiteKey = '' },
+) {
   const found = findStaticFile(rootDir, relPath);
   if (found) {
-    streamFile(req, res, found.filePath, found.stat, routeLabel);
+    streamFile(req, res, found.filePath, found.stat, routeLabel, liveReloadSiteKey);
     return;
   }
 
@@ -218,11 +333,35 @@ function handleRequest(req, res) {
 
   const { pathname, search } = parsed;
 
+  if (IS_DEV && pathname === '/__noslop_events') {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+    });
+    res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
+    sseClients.add(res);
+    req.on('close', () => {
+      sseClients.delete(res);
+    });
+    return;
+  }
+
+  if (IS_DEV && pathname === '/__noslop_dev_status') {
+    sendJson(res, 200, {
+      mode: 'development',
+      marketingDevUrl: MARKETING_DEV_URL,
+      devSiteProxies: getDevSiteProxies(),
+      sseClients: sseClients.size,
+    });
+    return;
+  }
+
   if (pathname === '/healthz') {
     const catalog = discoverSites(SITES_DIR);
     sendJson(res, 200, {
       ok: true,
-      mode: MARKETING_DEV_URL ? 'development' : 'production',
+      mode: IS_DEV ? 'development' : 'production',
       sitesCount: catalog.sites.length,
     });
     return;
@@ -232,13 +371,14 @@ function handleRequest(req, res) {
     const catalog = discoverSites(SITES_DIR);
     sendJson(res, 200, {
       domain: 'noslop.design',
-      mode: MARKETING_DEV_URL ? 'development' : 'production',
+      mode: IS_DEV ? 'development' : 'production',
       ...catalog,
     });
     return;
   }
 
   const segments = pathname.split('/').filter(Boolean);
+  const devSiteProxies = IS_DEV ? getDevSiteProxies() : {};
 
   // Level-2+ paths: check for a standalone minisite at sites/<client>/<design>
   if (segments.length >= 2) {
@@ -256,7 +396,7 @@ function handleRequest(req, res) {
       }
 
       // Dev-mode Vite HMR proxy for this minisite
-      const devTarget = DEV_SITE_PROXIES[site.key];
+      const devTarget = devSiteProxies[site.key];
       if (devTarget) {
         proxyHttpRequest(req, res, devTarget);
         return;
@@ -276,12 +416,13 @@ function handleRequest(req, res) {
         routeLabel: `minisite:${site.key}`,
         pathname,
         parentLink: `/${client}`,
+        liveReloadSiteKey: site.type === 'static' ? site.key : '',
       });
       return;
     }
 
     // Not a minisite — allow main marketing app's static assets & Vite dev endpoints
-    if (MARKETING_DEV_URL) {
+    if (IS_DEV) {
       if (MARKETING_DEV_PREFIXES.has(segments[0])) {
         proxyHttpRequest(req, res, MARKETING_DEV_URL);
         return;
@@ -301,7 +442,7 @@ function handleRequest(req, res) {
   }
 
   // Level-0 ("/") and Level-1 ("/about", "/client1", etc.) -> Main marketing web app
-  if (MARKETING_DEV_URL) {
+  if (IS_DEV) {
     proxyHttpRequest(req, res, MARKETING_DEV_URL);
     return;
   }
@@ -326,7 +467,8 @@ function handleUpgrade(req, socket, head) {
   const segments = parsed.pathname.split('/').filter(Boolean);
   if (segments.length >= 2) {
     const key = `${segments[0]}/${segments[1]}`;
-    const devTarget = DEV_SITE_PROXIES[key];
+    const devSiteProxies = IS_DEV ? getDevSiteProxies() : {};
+    const devTarget = devSiteProxies[key];
     if (devTarget) {
       proxyWsUpgrade(req, socket, head, devTarget);
       return;
@@ -341,7 +483,7 @@ function handleUpgrade(req, socket, head) {
     }
   }
 
-  if (MARKETING_DEV_URL) {
+  if (IS_DEV) {
     proxyWsUpgrade(req, socket, head, MARKETING_DEV_URL);
     return;
   }
@@ -352,9 +494,28 @@ function handleUpgrade(req, socket, head) {
 const server = http.createServer(handleRequest);
 server.on('upgrade', handleUpgrade);
 
+function shutdown() {
+  sitesWatcher?.close();
+  if (sseHeartbeat) clearInterval(sseHeartbeat);
+  for (const res of sseClients) {
+    try {
+      res.end();
+    } catch {
+      // ignore
+    }
+  }
+  server.close(() => process.exit(0));
+  server.closeAllConnections?.();
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
 server.listen(PORT, HOST, () => {
   const catalog = discoverSites(SITES_DIR);
-  const mode = MARKETING_DEV_URL ? 'DEV (live Vite proxy + static)' : 'PRODUCTION (built dist + static)';
+  const mode = IS_DEV
+    ? 'DEV (live Vite HMR + auto-watching static & new minisites)'
+    : 'PRODUCTION (built dist + static)';
   console.log(`\n  noslop.design gateway running in ${mode}`);
   console.log(`  Local URL:  http://localhost:${PORT}`);
   console.log(`  Marketing:  /  |  /about  |  /<client>`);

@@ -104,15 +104,16 @@ docker compose down
 docker compose -f compose.dev.yaml up --build
 ```
 
-What updates live automatically while `compose.dev.yaml` is running:
-- Edits to `apps/marketing/src/*` hot-reload at `http://localhost:3000/` (Vite HMR).
-- Edits to `sites/client1/design1/src/*` hot-reload at `http://localhost:3000/client1/design1/` (Vite HMR).
-- Edits to static sites like `sites/client1/design2/*` or dropping a brand-new static folder `sites/client2/concept1/index.html` appear immediately on refresh.
+What updates live automatically while `compose.dev.yaml` (or `pnpm dev`) is running:
+- **Marketing app edits** (`apps/marketing/src/*`) hot-reload at `http://localhost:3000/` via Vite HMR.
+- **Existing Vite minisite edits** (`sites/client1/design1/src/*`) hot-reload at `http://localhost:3000/client1/design1/` via Vite HMR.
+- **Static minisite edits** (`sites/client1/design2/*`) automatically reload open browser tabs via dev-only Server-Sent Events (`/__noslop_events`).
+- **Adding or removing a static minisite** (e.g. creating `sites/client2/concept1/index.html`) updates the open marketing portal (`/`, `/client2`) live and serves `http://localhost:3000/client2/concept1/` immediately.
+- **Adding a brand-new Vite minisite** (e.g. creating `sites/client2/app1/` with `package.json` and `vite.config.js` using `base: '/client2/app1/'`) is detected automatically — `scripts/dev.mjs` installs its workspace deps if needed, starts its Vite dev server, and wires its proxy route live without restarting Docker.
+- **Gateway edits** (`server/*.mjs`) automatically restart the Node.js gateway process while keeping Vite dev servers running.
 
-When to rebuild the dev container (`docker compose -f compose.dev.yaml up --build`):
-- After modifying `package.json` dependencies.
-- After adding a new **Vite** minisite under `sites/<client>/<design>/` (and add an anonymous volume `- /app/sites/<client>/<design>/node_modules` in `compose.dev.yaml` so host/container `node_modules` stay isolated).
-- After editing `server/*.mjs` or `scripts/dev.mjs`, restart the dev container (`Ctrl+C` then `docker compose -f compose.dev.yaml up`) so Node reloads the server process.
+When to rebuild the dev image (`docker compose -f compose.dev.yaml up --build`):
+- Only when changing root or `apps/marketing` dependencies in `package.json`, or modifying `Dockerfile`.
 
 Stop the dev container when finished:
 
