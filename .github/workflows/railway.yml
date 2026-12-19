@@ -1,0 +1,63 @@
+name: Design infrastructure
+
+on:
+  push:
+    branches: [main, prod]
+    paths: &config_paths
+      - ".railway/**"
+      - ".github/workflows/railway.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+  pull_request:
+    branches: [main, prod]
+    paths: *config_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: design-iac-${{ github.base_ref || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  config:
+    if: (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/prod') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RAILWAY_TOKEN: ${{ (github.base_ref || github.ref_name) == 'prod' && secrets.RAILWAY_TOKEN_PRODUCTION || secrets.RAILWAY_TOKEN_DEV }}
+      RAILWAY_PROJECT_ID: 8804e6de-20bb-4127-a2fa-6357675a2677
+      RAILWAY_ENVIRONMENT_ID: ${{ (github.base_ref || github.ref_name) == 'prod' && '551eb98c-1d30-4dc6-9f69-5524d363b167' || '1f410bba-8e4c-43d8-ae53-674a1668bc27' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the pinned Railway CLI
+        run: |
+          version=$(cat .railway/cli-version)
+          mkdir -p "$RUNNER_TEMP/railway-bin"
+          curl --fail --silent --show-error --location "https://github.com/railwayapp/cli/releases/download/v${version}/railway-v${version}-x86_64-unknown-linux-musl.tar.gz" --output "$RUNNER_TEMP/railway-cli.tar.gz"
+          tar -xzf "$RUNNER_TEMP/railway-cli.tar.gz" -C "$RUNNER_TEMP/railway-bin"
+          echo "$RUNNER_TEMP/railway-bin" >> "$GITHUB_PATH"
+      - name: Check IaC types and token
+        run: |
+          test -n "$RAILWAY_TOKEN"
+          pnpm run railway:config:check
+      - name: Plan configuration
+        run: railway config plan --file .railway/railway.ts --out "$RUNNER_TEMP/railway-plan.json"
+      - name: Check branch freshness
+        if: github.event_name != 'pull_request'
+        run: |
+          current_sha=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          test "$current_sha" = "$GITHUB_SHA"
+      - name: Apply the current saved plan
+        if: github.event_name != 'pull_request'
+        run: railway config apply --plan "$RUNNER_TEMP/railway-plan.json" --yes
+      - name: Verify configuration alignment
+        if: github.event_name != 'pull_request'
+        run: railway config plan --file .railway/railway.ts --detailed-exit-code
