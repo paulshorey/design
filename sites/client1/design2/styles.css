@@ -1,0 +1,239 @@
+:root {
+  --bg: #efe9dd;
+  --surface: #f7f3eb;
+  --forest: #14281d;
+  --moss: #3d5a45;
+  --terracotta: #c86d4b;
+  --border: #d4cab9;
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+  --mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+}
+
+body[data-mood="dusk"] {
+  --bg: #17231c;
+  --surface: #1f2e25;
+  --forest: #efe9dd;
+  --moss: #a8bfa9;
+  --terracotta: #e38b67;
+  --border: #314438;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--forest);
+  font-family: var(--sans);
+  transition: background 220ms ease, color 220ms ease;
+}
+
+.portal-bar {
+  background: #14281d;
+  color: #cdd8cf;
+  padding: 9px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+}
+
+.portal-bar a {
+  color: #f3c4a9;
+  text-decoration: none;
+}
+
+.portal-bar a:hover {
+  text-decoration: underline;
+}
+
+.container {
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.nav-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28px 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.wordmark {
+  font-family: var(--serif);
+  font-size: 1.55rem;
+  letter-spacing: 0.14em;
+  text-decoration: none;
+  color: var(--forest);
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  font-size: 0.9rem;
+}
+
+.nav-links a {
+  text-decoration: none;
+  color: var(--moss);
+  padding-bottom: 3px;
+  border-bottom: 1.5px solid transparent;
+}
+
+.nav-links a.active,
+.nav-links a:hover {
+  color: var(--terracotta);
+  border-color: var(--terracotta);
+}
+
+.mood-toggle {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--forest);
+  padding: 7px 14px;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.hero {
+  padding: 64px 0 48px;
+  display: grid;
+  grid-template-columns: 1.25fr 0.95fr;
+  gap: 40px;
+  align-items: center;
+}
+
+.kicker {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--terracotta);
+  margin: 0 0 14px;
+}
+
+.hero h1 {
+  font-family: var(--serif);
+  font-size: clamp(2.4rem, 5.2vw, 4.1rem);
+  line-height: 1.04;
+  font-weight: 500;
+  margin: 0 0 20px;
+}
+
+.hero p {
+  font-size: 1.05rem;
+  line-height: 1.68;
+  color: var(--moss);
+  margin: 0 0 28px;
+}
+
+.actions {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  display: inline-block;
+  text-decoration: none;
+  padding: 12px 22px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid var(--forest);
+}
+
+.btn-fill {
+  background: var(--forest);
+  color: var(--bg);
+}
+
+.btn-outline {
+  color: var(--forest);
+}
+
+.arch-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 28px;
+}
+
+.swatch-preview {
+  height: 180px;
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: flex-end;
+  padding: 16px;
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  transition: background 240ms ease;
+}
+
+.swatches {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.swatch-btn {
+  flex: 1;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--forest);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.swatch-btn.active {
+  border-color: var(--terracotta);
+  color: var(--terracotta);
+  font-weight: 700;
+}
+
+.pillars {
+  border-top: 1px solid var(--border);
+  padding: 48px 0 72px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 24px;
+}
+
+.pillar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 24px;
+}
+
+.pillar h3 {
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  font-weight: 500;
+  margin: 0 0 10px;
+}
+
+.pillar p {
+  margin: 0;
+  color: var(--moss);
+  line-height: 1.6;
+  font-size: 0.94rem;
+}
+
+@media (max-width: 780px) {
+  .hero {
+    grid-template-columns: 1fr;
+  }
+}
