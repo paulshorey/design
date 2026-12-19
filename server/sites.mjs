@@ -48,7 +48,9 @@ export function resolveMinisite(sitesDir, client, design) {
     return null;
   }
 
-  const meta = readJsonIfExists(path.join(siteDir, 'site.json')) ?? {};
+  const rawMeta = readJsonIfExists(path.join(siteDir, 'site.json'));
+  const meta =
+    rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta) ? rawMeta : {};
   const pkg = readJsonIfExists(path.join(siteDir, 'package.json'));
   const hasDist = fs.existsSync(path.join(siteDir, 'dist', 'index.html'));
   const hasRootIndex = fs.existsSync(path.join(siteDir, 'index.html'));
@@ -57,9 +59,13 @@ export function resolveMinisite(sitesDir, client, design) {
     fs.existsSync(path.join(siteDir, 'vite.config.ts')) ||
     fs.existsSync(path.join(siteDir, 'vite.config.mjs'));
 
-  let type = meta.type;
+  const validTypes = new Set(['vite', 'static', 'spa', 'proxy']);
+  const metaTarget =
+    typeof meta.target === 'string' && meta.target.trim() ? meta.target.trim() : null;
+  let type =
+    typeof meta.type === 'string' && validTypes.has(meta.type) ? meta.type : '';
   if (!type) {
-    if (meta.target) {
+    if (metaTarget) {
       type = 'proxy';
     } else if (hasViteConfig || (pkg?.scripts?.build && hasDist)) {
       type = 'vite';
@@ -70,8 +76,14 @@ export function resolveMinisite(sitesDir, client, design) {
     }
   }
 
-  const rootRel = meta.root ?? (type === 'vite' || type === 'spa' ? 'dist' : '.');
-  const serveRoot = path.resolve(siteDir, rootRel);
+  const defaultRoot = type === 'vite' || type === 'spa' ? 'dist' : '.';
+  const rootRel =
+    typeof meta.root === 'string' && meta.root.trim() ? meta.root.trim() : defaultRoot;
+  const candidateServeRoot = path.resolve(siteDir, rootRel);
+  const serveRoot =
+    candidateServeRoot === siteDir || candidateServeRoot.startsWith(siteDir + path.sep)
+      ? candidateServeRoot
+      : path.resolve(siteDir, defaultRoot);
   const spaFallback =
     typeof meta.spaFallback === 'boolean'
       ? meta.spaFallback
@@ -89,23 +101,33 @@ export function resolveMinisite(sitesDir, client, design) {
     serveRoot,
     type,
     spaFallback,
-    target: meta.target ?? null,
+    target: metaTarget,
     stripPrefix: Boolean(meta.stripPrefix),
     hasViteConfig,
     hasBuildScript: Boolean(pkg?.scripts?.build),
     hasDevScript: Boolean(pkg?.scripts?.dev),
     hasBuiltOutput,
-    title: meta.title ?? humanizeSlug(design),
-    clientName: meta.clientName ?? humanizeSlug(client),
+    title:
+      typeof meta.title === 'string' && meta.title.trim()
+        ? meta.title
+        : humanizeSlug(design),
+    clientName:
+      typeof meta.clientName === 'string' && meta.clientName.trim()
+        ? meta.clientName
+        : humanizeSlug(client),
     description:
-      meta.description ??
-      (type === 'static'
-        ? 'Standalone static HTML/CSS/JS minisite.'
-        : type === 'proxy'
-          ? 'Standalone Node.js proxied web application.'
-          : 'Standalone Vite web application.'),
-    status: meta.status ?? 'Live',
-    tags: Array.isArray(meta.tags) ? meta.tags : [type.toUpperCase()],
+      typeof meta.description === 'string'
+        ? meta.description
+        : type === 'static'
+          ? 'Standalone static HTML/CSS/JS minisite.'
+          : type === 'proxy'
+            ? 'Standalone Node.js proxied web application.'
+            : 'Standalone Vite web application.',
+    status:
+      typeof meta.status === 'string' && meta.status.trim() ? meta.status : 'Live',
+    tags: Array.isArray(meta.tags)
+      ? meta.tags.map((t) => String(t))
+      : [type.toUpperCase()],
   };
 }
 
@@ -135,7 +157,12 @@ export function discoverSites(sitesDir) {
       .sort((a, b) => a.name.localeCompare(b.name));
 
     for (const designEntry of designEntries) {
-      const site = resolveMinisite(sitesDir, clientSlug, designEntry.name);
+      let site;
+      try {
+        site = resolveMinisite(sitesDir, clientSlug, designEntry.name);
+      } catch {
+        continue;
+      }
       if (!site) continue;
 
       const publicSite = {

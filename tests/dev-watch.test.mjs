@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { shouldIgnoreSitesDir, syncHostSitesDir } from '../server/watcher.mjs';
+import { discoverSites, resolveMinisite } from '../server/sites.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -180,6 +181,40 @@ test('shouldIgnoreSitesDir ignores Vite dist but watches static root: dist', () 
     assert.equal(shouldIgnoreSitesDir(tempRoot, viteSite, 'dist'), true);
     assert.equal(shouldIgnoreSitesDir(tempRoot, staticDistSite, 'dist'), false);
     assert.equal(shouldIgnoreSitesDir(tempRoot, staticDistSite, 'node_modules'), true);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('resolveMinisite and discoverSites tolerate malformed site.json field types without throwing', () => {
+  const tempRoot = fs.mkdtempSync(path.join(ROOT_DIR, '.tmp-sites-meta-test-'));
+  try {
+    const badType = path.join(tempRoot, 'c1', 'badtype');
+    fs.mkdirSync(badType, { recursive: true });
+    fs.writeFileSync(path.join(badType, 'site.json'), JSON.stringify({ type: 1, title: 42 }));
+    fs.writeFileSync(path.join(badType, 'index.html'), '<h1>badtype</h1>');
+
+    const badRoot = path.join(tempRoot, 'c1', 'badroot');
+    fs.mkdirSync(badRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(badRoot, 'site.json'),
+      JSON.stringify({ type: 'static', root: false, tags: 'not-an-array' }),
+    );
+    fs.writeFileSync(path.join(badRoot, 'index.html'), '<h1>badroot</h1>');
+
+    const escapeRoot = path.join(tempRoot, 'c1', 'escaperoot');
+    fs.mkdirSync(escapeRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(escapeRoot, 'site.json'),
+      JSON.stringify({ type: 'static', root: '../../etc' }),
+    );
+    fs.writeFileSync(path.join(escapeRoot, 'index.html'), '<h1>escape</h1>');
+
+    const catalog = discoverSites(tempRoot);
+    assert.equal(catalog.sites.length, 3);
+    assert.equal(resolveMinisite(tempRoot, 'c1', 'badtype').type, 'static');
+    assert.equal(resolveMinisite(tempRoot, 'c1', 'badroot').serveRoot, badRoot);
+    assert.equal(resolveMinisite(tempRoot, 'c1', 'escaperoot').serveRoot, escapeRoot);
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
@@ -484,6 +519,54 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     assert.match(viteJsRes.text, /loaded/);
     assert.equal(fs.readFileSync(lockfilePath, 'utf8'), lockfileBefore);
 
+    // 3b. Remove the last declared dependency from vitedemo -> pnpm prunes stale node_modules/vite
+    fs.writeFileSync(
+      path.join(viteDemoDir, 'package.json'),
+      JSON.stringify({
+        name: `@noslop/${clientSlug}-vitedemo`,
+        private: true,
+        type: 'module',
+        scripts: { dev: 'vite' },
+        devDependencies: {},
+      }),
+    );
+    await waitFor(
+      async () => {
+        const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+        return (
+          json.devSites?.[viteKey]?.status === 'ready' &&
+          !fs.existsSync(path.join(viteDemoDir, 'node_modules', 'vite'))
+        );
+      },
+      { timeoutMs: 30000, label: 'pruned final dependency and kept vitedemo ready' },
+    );
+
+    // 3c. Static -> Vite transition emits static-changed so already-open static tabs reload
+    const modeFlipKey = `${clientSlug}/modeflip`;
+    const modeFlipDir = path.join(tempClientDir, 'modeflip');
+    fs.mkdirSync(modeFlipDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(modeFlipDir, 'index.html'),
+      '<!doctype html><html><body><h1>Mode Flip Static</h1></body></html>',
+    );
+    await waitFor(
+      () => sse.events.some((e) => e.type === 'sites-changed' && e.sites?.includes(modeFlipKey)),
+      { label: `${modeFlipKey} discovered as static` },
+    );
+    const beforeFlipLen = sse.events.length;
+    fs.writeFileSync(path.join(modeFlipDir, 'vite.config.js'), 'export default {};\n');
+    await waitFor(
+      () =>
+        sse.events
+          .slice(beforeFlipLen)
+          .some((e) => e.type === 'static-changed' && e.siteKey === modeFlipKey),
+      { label: `SSE static-changed emitted on static -> Vite switch for ${modeFlipKey}` },
+    );
+    await waitFor(async () => {
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      return json.devSites?.[modeFlipKey]?.status === 'ready';
+    }, { timeoutMs: 15000, label: `${modeFlipKey} ready as Vite` });
+
     // 4. Vite returning HTTP 404 (missing index.html) stays unready -> error -> recovers when index.html added
     const noIndexKey = `${clientSlug}/noindex`;
     const noIndexDir = path.join(tempClientDir, 'noindex');
@@ -517,6 +600,17 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     const addedIndexRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${noIndexKey}/`);
     assert.equal(addedIndexRes.status, 200);
     assert.match(addedIndexRes.text, /Added Index OK/);
+
+    // 4b. Convert Vite site back to static -> removed from devSites, served as static
+    fs.rmSync(path.join(noIndexDir, 'vite.config.js'), { force: true });
+    fs.rmSync(path.join(noIndexDir, 'site.json'), { force: true });
+    await waitFor(async () => {
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      return !json.devSites?.[noIndexKey];
+    }, { timeoutMs: 10000, label: `${noIndexKey} removed from devSites after switching to static` });
+    const nowStaticRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${noIndexKey}/`);
+    assert.equal(nowStaticRes.status, 200);
+    assert.match(nowStaticRes.text, /\/__noslop_events/);
 
     // 5. Dependency install failure with partial node_modules -> fix package.json -> recovery
     const depFailKey = `${clientSlug}/depfail`;

@@ -30,6 +30,7 @@ const DEP_SIG_MARKER = '.noslop-dep-sig';
 
 let shuttingDown = false;
 let marketingPort = REQUESTED_MARKETING_PORT;
+let publishedMarketingPort = null;
 let nextPort = REQUESTED_MARKETING_PORT + 1;
 let proxyRevision = 0;
 let siteGeneration = 0;
@@ -161,6 +162,10 @@ function areDeclaredDepsPresent(siteDir, pkg) {
     }
   }
   return true;
+}
+
+function hasNodeModules(siteDir) {
+  return fs.existsSync(path.join(siteDir, 'node_modules'));
 }
 
 function readPersistedDepSig(siteDir) {
@@ -423,28 +428,26 @@ async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) 
 
   marketingStarting = true;
   try {
-    const prevPort = marketingPort;
-    const allocated = await allocateFreePort(REQUESTED_MARKETING_PORT);
-    if (!allocated) {
+    const candidatePort = await allocateFreePort(REQUESTED_MARKETING_PORT);
+    if (!candidatePort) {
       console.error('[dev] Could not allocate a free port for marketing Vite dev server');
       marketingFailedConfigSig = configSig;
       marketingRetryAfter = Date.now() + 10000;
       return false;
     }
 
-    if (allocated !== REQUESTED_MARKETING_PORT) {
+    if (candidatePort !== REQUESTED_MARKETING_PORT) {
       console.warn(
-        `[dev] Marketing port ${REQUESTED_MARKETING_PORT} is already in use; starting marketing Vite on internal port ${allocated}`,
+        `[dev] Marketing port ${REQUESTED_MARKETING_PORT} is already in use; starting marketing Vite on internal port ${candidatePort}`,
       );
     }
-    marketingPort = allocated;
 
     const localViteBin = path.join(MARKETING_DIR, 'node_modules', '.bin', 'vite');
     const child = fs.existsSync(localViteBin)
       ? spawnChild(
           'marketing',
           localViteBin,
-          ['--host', '127.0.0.1', '--port', String(marketingPort), '--strictPort'],
+          ['--host', '127.0.0.1', '--port', String(candidatePort), '--strictPort'],
           {},
           MARKETING_DIR,
         )
@@ -456,7 +459,7 @@ async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) 
           '--host',
           '127.0.0.1',
           '--port',
-          String(marketingPort),
+          String(candidatePort),
           '--strictPort',
         ]);
 
@@ -467,7 +470,7 @@ async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) 
       }
     });
 
-    const probe = await waitForViteReady('/', marketingPort, child);
+    const probe = await waitForViteReady('/', candidatePort, child);
     if (shuttingDown) return false;
 
     if (!probe.ok) {
@@ -481,10 +484,12 @@ async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) 
       return false;
     }
 
+    // Only publish candidatePort after readiness succeeds, and compare against the gateway's active port
+    marketingPort = candidatePort;
     marketingFailedConfigSig = '';
     marketingRetryAfter = 0;
 
-    if (restartGatewayOnPortChange && prevPort !== marketingPort && gatewayChild) {
+    if (restartGatewayOnPortChange && gatewayChild && publishedMarketingPort !== marketingPort) {
       void restartGateway();
     }
     return true;
@@ -732,7 +737,8 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
 
       installedDepSignatures.set(site.key, verifiedDepSig);
       writePersistedDepSig(latestSite.siteDir, verifiedDepSig);
-      await launchViteForSite(
+      // Release the install queue immediately; Vite readiness runs independently
+      void launchViteForSite(
         latestSite,
         getMinisiteConfigSignature(latestSite.siteDir),
         verifiedDepSig,
@@ -761,7 +767,13 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
 }
 
 function seedInstalledDepSignatures() {
-  const { sites } = discoverSites(SITES_DIR);
+  let sites = [];
+  try {
+    sites = discoverSites(SITES_DIR).sites;
+  } catch (err) {
+    console.error(`[dev] Failed to scan initial sites: ${err.message}`);
+    return;
+  }
   for (const entry of sites) {
     const full = resolveMinisite(SITES_DIR, entry.client, entry.design);
     if (!full || full.type !== 'vite') continue;
@@ -769,13 +781,18 @@ function seedInstalledDepSignatures() {
     if (!valid) continue;
 
     const depSig = getDepsSignature(pkg);
+    const persisted = readPersistedDepSig(full.siteDir);
+
     if (!hasDeclaredDeps(pkg)) {
-      installedDepSignatures.set(full.key, depSig);
+      // Only accept an empty-dep manifest without reconciliation if no stale node_modules exist
+      // or a prior verified install already recorded this empty signature.
+      if (!hasNodeModules(full.siteDir) || persisted === depSig) {
+        installedDepSignatures.set(full.key, depSig);
+      }
       continue;
     }
 
     // Only skip startup reconciliation when a prior verified install recorded the exact same manifest
-    const persisted = readPersistedDepSig(full.siteDir);
     if (persisted && persisted === depSig && areDeclaredDepsPresent(full.siteDir, pkg)) {
       installedDepSignatures.set(full.key, depSig);
     }
@@ -845,10 +862,13 @@ async function syncViteMinisites() {
       }
 
       const depSig = getDepsSignature(pkgInfo.pkg);
-      const needsInstall =
-        hasDeclaredDeps(pkgInfo.pkg) &&
-        (installedDepSignatures.get(key) !== depSig ||
-          !areDeclaredDepsPresent(full.siteDir, pkgInfo.pkg));
+      const hasDeps = hasDeclaredDeps(pkgInfo.pkg);
+      const needsInstall = hasDeps
+        ? installedDepSignatures.get(key) !== depSig ||
+          !areDeclaredDepsPresent(full.siteDir, pkgInfo.pkg)
+        : pkgInfo.exists &&
+          hasNodeModules(full.siteDir) &&
+          installedDepSignatures.get(key) !== depSig;
 
       if (existing) {
         if (existing.status === 'installing' || existing.status === 'starting') {
@@ -887,6 +907,8 @@ async function syncViteMinisites() {
         void launchViteForSite(full, configSig, depSig);
       }
     }
+  } catch (err) {
+    console.error(`[dev] Error reconciling Vite minisites: ${err.message}`);
   } finally {
     syncInProgress = false;
   }
@@ -894,9 +916,10 @@ async function syncViteMinisites() {
 
 function startGateway() {
   if (shuttingDown) return;
+  publishedMarketingPort = marketingPort;
   const child = spawnChild('gateway', 'node', [path.join(ROOT_DIR, 'server', 'index.mjs')], {
     PORT: String(GATEWAY_PORT),
-    MARKETING_DEV_URL: `http://127.0.0.1:${marketingPort}`,
+    MARKETING_DEV_URL: `http://127.0.0.1:${publishedMarketingPort}`,
     DEV_SITE_PROXIES_FILE: PROXIES_FILE,
     WATCH_INTERVAL_MS: String(WATCH_INTERVAL_MS),
   });

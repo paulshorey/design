@@ -145,33 +145,48 @@ function broadcastDevEvent(payload) {
 let sitesWatcher = null;
 let sseHeartbeat = null;
 let previousProxySites = IS_DEV ? getDevProxyRegistry().sites : {};
+const knownSiteTypes = new Map();
+
+if (IS_DEV) {
+  try {
+    for (const site of discoverSites(SITES_DIR).sites) {
+      knownSiteTypes.set(site.key, site.type);
+    }
+  } catch {
+    // ignore initial discovery errors
+  }
+}
 
 function pollProxyRegistryChanges() {
-  const current = getDevProxyRegistry().sites;
-  const allKeys = new Set([...Object.keys(previousProxySites), ...Object.keys(current)]);
-  const changedKeys = [];
-  const newlyReady = [];
+  try {
+    const current = getDevProxyRegistry().sites;
+    const allKeys = new Set([...Object.keys(previousProxySites), ...Object.keys(current)]);
+    const changedKeys = [];
+    const newlyReady = [];
 
-  for (const key of allKeys) {
-    const prev = previousProxySites[key];
-    const next = current[key];
-    const prevSig = prev ? `${prev.status}:${prev.url || ''}:${prev.message || ''}` : '';
-    const nextSig = next ? `${next.status}:${next.url || ''}:${next.message || ''}` : '';
-    if (prevSig !== nextSig) {
-      changedKeys.push(key);
-      if (next?.status === 'ready' && (prev?.status !== 'ready' || prev?.url !== next?.url)) {
-        newlyReady.push(key);
+    for (const key of allKeys) {
+      const prev = previousProxySites[key];
+      const next = current[key];
+      const prevSig = prev ? `${prev.status}:${prev.url || ''}:${prev.message || ''}` : '';
+      const nextSig = next ? `${next.status}:${next.url || ''}:${next.message || ''}` : '';
+      if (prevSig !== nextSig) {
+        changedKeys.push(key);
+        if (next?.status === 'ready' && (prev?.status !== 'ready' || prev?.url !== next?.url)) {
+          newlyReady.push(key);
+        }
       }
     }
-  }
 
-  previousProxySites = current;
+    previousProxySites = current;
 
-  if (changedKeys.length > 0) {
-    broadcastDevEvent({ type: 'sites-changed', sites: changedKeys });
-  }
-  for (const siteKey of newlyReady) {
-    broadcastDevEvent({ type: 'site-ready', siteKey });
+    if (changedKeys.length > 0) {
+      broadcastDevEvent({ type: 'sites-changed', sites: changedKeys });
+    }
+    for (const siteKey of newlyReady) {
+      broadcastDevEvent({ type: 'site-ready', siteKey });
+    }
+  } catch (err) {
+    console.error(`[gateway] Error polling dev proxy registry: ${err.message}`);
   }
 }
 
@@ -180,15 +195,31 @@ if (IS_DEV) {
     intervalMs: parsePositiveMs(process.env.WATCH_INTERVAL_MS, 500),
     onPoll: pollProxyRegistryChanges,
     onChange({ catalogChanged, touchedSites }) {
-      if (catalogChanged) {
-        broadcastDevEvent({ type: 'sites-changed', sites: touchedSites });
-      }
-      for (const siteKey of touchedSites) {
-        const [client, design] = siteKey.split('/');
-        const site = resolveMinisite(SITES_DIR, client, design);
-        if (!site || site.type === 'static') {
-          broadcastDevEvent({ type: 'static-changed', siteKey });
+      try {
+        if (catalogChanged) {
+          broadcastDevEvent({ type: 'sites-changed', sites: touchedSites });
         }
+        for (const siteKey of touchedSites) {
+          const [client, design] = siteKey.split('/');
+          const prevType = knownSiteTypes.get(siteKey);
+          let site = null;
+          try {
+            site = resolveMinisite(SITES_DIR, client, design);
+          } catch {
+            site = null;
+          }
+          if (site) {
+            knownSiteTypes.set(siteKey, site.type);
+          } else {
+            knownSiteTypes.delete(siteKey);
+          }
+          // Reload open static tabs on edits, removals, or static -> Vite/proxy mode switches
+          if (!site || site.type === 'static' || prevType === 'static') {
+            broadcastDevEvent({ type: 'static-changed', siteKey });
+          }
+        }
+      } catch (err) {
+        console.error(`[gateway] Error handling sites change: ${err.message}`);
       }
     },
   });
@@ -341,6 +372,17 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
         }
         if (entry) {
           updateStatusUi(entry);
+          return;
+        }
+        // Entry absent from devSites: check whether this minisite switched from Vite to static/proxy
+        const catalogRes = await fetch('/api/sites', { cache: 'no-store' });
+        if (catalogRes.ok) {
+          const catalog = await catalogRes.json();
+          const currentSite = (catalog.sites || []).find((s) => s.key === siteKey);
+          if (currentSite && currentSite.type !== 'vite') {
+            reloading = true;
+            window.location.reload();
+          }
         }
       } catch {}
     }
