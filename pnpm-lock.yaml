@@ -53,8 +53,6 @@ importers:
         specifier: ^6.3.5
         version: 6.4.6
 
-  sites/tempclient/vitedemo: {}
-
 packages:
 
   '@babel/code-frame@7.29.20':
