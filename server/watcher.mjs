@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveMinisite } from './sites.mjs';
+import { isManagedViteDevSite, resolveMinisite } from './sites.mjs';
 
 const ALWAYS_IGNORED_DIRS = new Set(['node_modules', '.git', '.vite']);
 const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db']);
@@ -25,7 +25,7 @@ export function shouldIgnoreSitesDir(rootDir, currentDir, dirName) {
     const rel = path.relative(rootDir, currentDir).split(path.sep).filter(Boolean);
     if (rel.length === 2) {
       const site = resolveMinisite(rootDir, rel[0], rel[1]);
-      if (site && site.type === 'vite') {
+      if (isManagedViteDevSite(site)) {
         return true;
       }
     }

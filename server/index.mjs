@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverSites, resolveMinisite } from './sites.mjs';
+import { discoverSites, isManagedViteDevSite, resolveMinisite } from './sites.mjs';
 import { proxyHttpRequest, proxyWsUpgrade } from './proxy.mjs';
 import { createSitesWatcher } from './watcher.mjs';
 
@@ -14,10 +14,10 @@ const SITES_DIR = path.join(ROOT_DIR, 'sites');
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const MARKETING_DEV_URL = process.env.MARKETING_DEV_URL || '';
-const IS_DEV = Boolean(MARKETING_DEV_URL);
+const DEV_SITE_PROXIES_FILE = process.env.DEV_SITE_PROXIES_FILE || '';
+const IS_DEV = Boolean(MARKETING_DEV_URL || DEV_SITE_PROXIES_FILE);
 const DEV_BOOT_ID = `${process.pid}-${Date.now()}`;
 const STATIC_DEV_PROXIES = normalizeProxyRegistry(parseJsonEnv(process.env.DEV_SITE_PROXIES)).sites;
-const DEV_SITE_PROXIES_FILE = process.env.DEV_SITE_PROXIES_FILE || '';
 
 const MARKETING_DEV_PREFIXES = new Set([
   '@vite',
@@ -53,7 +53,7 @@ const MIME_TYPES = {
 };
 
 let cachedProxyFileSig = '';
-let cachedFileRegistry = { revision: 0, sites: {} };
+let cachedFileRegistry = { revision: 0, marketing: null, sites: {} };
 
 function parsePositiveMs(raw, fallback, min = 100) {
   const n = Number(raw);
@@ -69,35 +69,46 @@ function parseJsonEnv(raw) {
   }
 }
 
+function normalizeEntry(value) {
+  if (typeof value === 'string' && value) {
+    return { status: 'ready', url: value };
+  }
+  if (value && typeof value === 'object' && typeof value.status === 'string') {
+    return {
+      status: value.status,
+      ...(typeof value.url === 'string' ? { url: value.url } : {}),
+      ...(Number.isFinite(value.port) ? { port: value.port } : {}),
+      ...(typeof value.message === 'string' ? { message: value.message } : {}),
+    };
+  }
+  return null;
+}
+
 function normalizeProxyRegistry(raw) {
   if (!raw || typeof raw !== 'object') {
-    return { revision: 0, sites: {} };
+    return { revision: 0, marketing: null, sites: {} };
   }
 
   const source =
     raw.sites && typeof raw.sites === 'object' && !Array.isArray(raw.sites) ? raw.sites : raw;
   const revision = Number.isFinite(raw.revision) ? raw.revision : 0;
+  const marketing = normalizeEntry(raw.marketing);
   const sites = {};
 
   for (const [key, value] of Object.entries(source)) {
-    if (typeof value === 'string' && value) {
-      sites[key] = { status: 'ready', url: value };
-    } else if (value && typeof value === 'object' && typeof value.status === 'string') {
-      sites[key] = {
-        status: value.status,
-        ...(typeof value.url === 'string' ? { url: value.url } : {}),
-        ...(Number.isFinite(value.port) ? { port: value.port } : {}),
-        ...(typeof value.message === 'string' ? { message: value.message } : {}),
-      };
+    const entry = normalizeEntry(value);
+    if (entry) {
+      sites[key] = entry;
     }
   }
 
-  return { revision, sites };
+  return { revision, marketing, sites };
 }
 
 function getDevProxyRegistry() {
+  const fallbackMarketing = MARKETING_DEV_URL ? { status: 'ready', url: MARKETING_DEV_URL } : null;
   if (!DEV_SITE_PROXIES_FILE) {
-    return { revision: 0, sites: { ...STATIC_DEV_PROXIES } };
+    return { revision: 0, marketing: fallbackMarketing, sites: { ...STATIC_DEV_PROXIES } };
   }
   try {
     const stat = fs.statSync(DEV_SITE_PROXIES_FILE);
@@ -109,10 +120,11 @@ function getDevProxyRegistry() {
     }
     return {
       revision: cachedFileRegistry.revision,
+      marketing: cachedFileRegistry.marketing || fallbackMarketing,
       sites: { ...STATIC_DEV_PROXIES, ...cachedFileRegistry.sites },
     };
   } catch {
-    return { revision: 0, sites: { ...STATIC_DEV_PROXIES } };
+    return { revision: 0, marketing: fallbackMarketing, sites: { ...STATIC_DEV_PROXIES } };
   }
 }
 
@@ -144,7 +156,9 @@ function broadcastDevEvent(payload) {
 
 let sitesWatcher = null;
 let sseHeartbeat = null;
-let previousProxySites = IS_DEV ? getDevProxyRegistry().sites : {};
+const initialRegistry = IS_DEV ? getDevProxyRegistry() : { marketing: null, sites: {} };
+let previousProxySites = initialRegistry.sites;
+let previousMarketingEntry = initialRegistry.marketing;
 const knownSiteTypes = new Map();
 
 if (IS_DEV) {
@@ -159,7 +173,8 @@ if (IS_DEV) {
 
 function pollProxyRegistryChanges() {
   try {
-    const current = getDevProxyRegistry().sites;
+    const registry = getDevProxyRegistry();
+    const current = registry.sites;
     const allKeys = new Set([...Object.keys(previousProxySites), ...Object.keys(current)]);
     const changedKeys = [];
     const newlyReady = [];
@@ -177,7 +192,16 @@ function pollProxyRegistryChanges() {
       }
     }
 
+    const prevM = previousMarketingEntry;
+    const nextM = registry.marketing;
+    const prevMSig = prevM ? `${prevM.status}:${prevM.url || ''}:${prevM.message || ''}` : '';
+    const nextMSig = nextM ? `${nextM.status}:${nextM.url || ''}:${nextM.message || ''}` : '';
+    if (prevMSig !== nextMSig && nextM?.status === 'ready' && (prevM?.status !== 'ready' || prevM?.url !== nextM?.url)) {
+      newlyReady.push('__marketing__');
+    }
+
     previousProxySites = current;
+    previousMarketingEntry = nextM;
 
     if (changedKeys.length > 0) {
       broadcastDevEvent({ type: 'sites-changed', sites: changedKeys });
@@ -364,7 +388,10 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
         const res = await fetch('/__noslop_dev_status', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
-        const entry = data.devSites && data.devSites[siteKey];
+        const entry =
+          siteKey === '__marketing__'
+            ? data.marketingDev
+            : data.devSites && data.devSites[siteKey];
         if (entry && entry.status === 'ready') {
           reloading = true;
           window.location.reload();
@@ -374,6 +401,7 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
           updateStatusUi(entry);
           return;
         }
+        if (siteKey === '__marketing__') return;
         // Entry absent from devSites: check whether this minisite switched from Vite to static/proxy
         const catalogRes = await fetch('/api/sites', { cache: 'no-store' });
         if (catalogRes.ok) {
@@ -474,7 +502,12 @@ function getSafeFilePath(rootDir, relativePath) {
   const cleaned = relativePath.replace(/^\/+/, '');
   if (IS_DEV) {
     const segments = cleaned.split('/').filter(Boolean);
-    if (segments.some((seg) => seg === '.env' || seg.startsWith('.env.'))) {
+    if (
+      segments.some((seg) => {
+        const lower = seg.toLowerCase();
+        return lower === '.env' || lower.startsWith('.env.');
+      })
+    ) {
       return null;
     }
   }
@@ -654,7 +687,8 @@ function handleRequest(req, res) {
     sendJson(res, 200, {
       mode: 'development',
       bootId: DEV_BOOT_ID,
-      marketingDevUrl: MARKETING_DEV_URL,
+      marketingDevUrl: registry.marketing?.status === 'ready' ? registry.marketing.url || '' : '',
+      marketingDev: registry.marketing,
       devSiteProxies: getReadyProxyMap(registry.sites),
       devSites: registry.sites,
       sseClients: sseClients.size,
@@ -696,7 +730,11 @@ function handleRequest(req, res) {
   }
 
   const segments = pathname.split('/').filter(Boolean);
-  const devRegistrySites = IS_DEV ? getDevProxyRegistry().sites : {};
+  const devRegistry = IS_DEV ? getDevProxyRegistry() : { marketing: null, sites: {} };
+  const devRegistrySites = devRegistry.sites;
+  const marketingDevEntry = devRegistry.marketing;
+  const marketingReadyUrl =
+    marketingDevEntry?.status === 'ready' && marketingDevEntry.url ? marketingDevEntry.url : '';
 
   // Level-2+ paths: check for a standalone minisite at sites/<client>/<design>
   if (segments.length >= 2) {
@@ -719,7 +757,7 @@ function handleRequest(req, res) {
           proxyHttpRequest(req, res, devEntry.url);
           return;
         }
-        if (site.type === 'vite' && (site.hasDevScript || site.hasViteConfig)) {
+        if (isManagedViteDevSite(site)) {
           sendDevSiteStatusPage(req, res, site, devEntry);
           return;
         }
@@ -747,7 +785,16 @@ function handleRequest(req, res) {
     // Not a minisite — allow main marketing app's static assets & Vite dev endpoints
     if (IS_DEV) {
       if (MARKETING_DEV_PREFIXES.has(segments[0])) {
-        proxyHttpRequest(req, res, MARKETING_DEV_URL);
+        if (marketingReadyUrl) {
+          proxyHttpRequest(req, res, marketingReadyUrl);
+        } else {
+          sendDevSiteStatusPage(
+            req,
+            res,
+            { key: '__marketing__', title: 'Marketing App', client: '' },
+            marketingDevEntry,
+          );
+        }
         return;
       }
       sendNotFound(res, pathname, `/${segments[0]}`);
@@ -775,7 +822,16 @@ function handleRequest(req, res) {
 
   // Level-0 ("/") and Level-1 ("/about", "/client1", etc.) -> Main marketing web app
   if (IS_DEV) {
-    proxyHttpRequest(req, res, MARKETING_DEV_URL);
+    if (marketingReadyUrl) {
+      proxyHttpRequest(req, res, marketingReadyUrl);
+    } else {
+      sendDevSiteStatusPage(
+        req,
+        res,
+        { key: '__marketing__', title: 'Marketing App', client: '' },
+        marketingDevEntry,
+      );
+    }
     return;
   }
 
@@ -829,7 +885,12 @@ function handleUpgrade(req, socket, head) {
   }
 
   if (IS_DEV) {
-    proxyWsUpgrade(req, socket, head, MARKETING_DEV_URL, { closeOnEnd: true });
+    const devRegistry = getDevProxyRegistry();
+    if (devRegistry.marketing?.status === 'ready' && devRegistry.marketing.url) {
+      proxyWsUpgrade(req, socket, head, devRegistry.marketing.url, { closeOnEnd: true });
+      return;
+    }
+    socket.destroy();
     return;
   }
 

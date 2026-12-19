@@ -177,10 +177,19 @@ test('shouldIgnoreSitesDir ignores Vite dist but watches static root: dist', () 
     );
     fs.writeFileSync(path.join(staticDistSite, 'dist', 'index.html'), '<h1>hi</h1>');
 
+    const buildOnlySite = path.join(tempRoot, 'c1', 'buildonly');
+    fs.mkdirSync(path.join(buildOnlySite, 'dist'), { recursive: true });
+    fs.writeFileSync(
+      path.join(buildOnlySite, 'package.json'),
+      JSON.stringify({ name: 'buildonly', scripts: { build: 'echo build' } }),
+    );
+    fs.writeFileSync(path.join(buildOnlySite, 'dist', 'index.html'), '<h1>prebuilt</h1>');
+
     assert.equal(shouldIgnoreSitesDir(tempRoot, viteSite, 'node_modules'), true);
     assert.equal(shouldIgnoreSitesDir(tempRoot, viteSite, 'dist'), true);
     assert.equal(shouldIgnoreSitesDir(tempRoot, staticDistSite, 'dist'), false);
     assert.equal(shouldIgnoreSitesDir(tempRoot, staticDistSite, 'node_modules'), true);
+    assert.equal(shouldIgnoreSitesDir(tempRoot, buildOnlySite, 'dist'), false);
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
@@ -393,6 +402,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     assert.equal(baselineHome.text.includes('UNRELATED_MARKETING_SERVICE'), false);
 
     const initialDevStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`)).json;
+    assert.equal(initialDevStatus.marketingDev?.status, 'ready');
     assert.notEqual(initialDevStatus.marketingDevUrl, `http://127.0.0.1:${marketingPort}`);
 
     const baselineDesign1 = await fetchText(`http://127.0.0.1:${gatewayPort}/client1/design1/`);
@@ -440,6 +450,8 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
 
     const envRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.env`);
     assert.equal(envRes.status, 404);
+    const upperEnvRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.ENV`);
+    assert.equal(upperEnvRes.status, 404);
 
     const wellKnownRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.well-known/security.txt`);
     assert.equal(wellKnownRes.status, 200);

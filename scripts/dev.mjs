@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { discoverSites, resolveMinisite } from '../server/sites.mjs';
+import { discoverSites, isManagedViteDevSite, resolveMinisite } from '../server/sites.mjs';
 import { syncHostSitesDir } from '../server/watcher.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,8 +29,8 @@ const PROXIES_FILE = path.join(os.tmpdir(), `noslop-dev-proxies-${process.pid}.j
 const DEP_SIG_MARKER = '.noslop-dep-sig';
 
 let shuttingDown = false;
-let marketingPort = REQUESTED_MARKETING_PORT;
-let publishedMarketingPort = null;
+let marketingPort = null;
+let marketingState = { status: 'starting', message: 'Starting marketing Vite dev server...' };
 let nextPort = REQUESTED_MARKETING_PORT + 1;
 let proxyRevision = 0;
 let siteGeneration = 0;
@@ -80,7 +80,7 @@ function writeProxiesFile() {
       ...(entry.message ? { message: entry.message } : {}),
     };
   }
-  const payload = { revision: ++proxyRevision, sites };
+  const payload = { revision: ++proxyRevision, marketing: marketingState, sites };
   const tmpFile = `${PROXIES_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2));
   fs.renameSync(tmpFile, PROXIES_FILE);
@@ -411,7 +411,7 @@ async function waitForViteReady(urlPath, port, child, timeoutMs = VITE_READY_TIM
   return { ok: false, reason: detail };
 }
 
-async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) {
+async function ensureMarketingVite() {
   if (shuttingDown || marketingStarting) return false;
   if (marketingChild && marketingChild.exitCode === null && marketingChild.signalCode === null) {
     return true;
@@ -427,12 +427,16 @@ async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) 
   }
 
   marketingStarting = true;
+  marketingState = { status: 'starting', message: 'Starting marketing Vite dev server...' };
+  writeProxiesFile();
   try {
     const candidatePort = await allocateFreePort(REQUESTED_MARKETING_PORT);
     if (!candidatePort) {
       console.error('[dev] Could not allocate a free port for marketing Vite dev server');
       marketingFailedConfigSig = configSig;
       marketingRetryAfter = Date.now() + 10000;
+      marketingState = { status: 'error', message: 'No free port available for marketing Vite' };
+      writeProxiesFile();
       return false;
     }
 
@@ -464,9 +468,17 @@ async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) 
         ]);
 
     marketingChild = child;
-    child.once('exit', () => {
+    child.once('exit', (code, signal) => {
       if (marketingChild === child) {
         marketingChild = null;
+        marketingPort = null;
+        if (!shuttingDown && marketingState.status === 'ready') {
+          marketingState = {
+            status: 'error',
+            message: `Marketing Vite exited with code ${code ?? signal}`,
+          };
+          writeProxiesFile();
+        }
       }
     });
 
@@ -479,19 +491,24 @@ async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) 
       if (marketingChild === child) {
         marketingChild = null;
       }
+      marketingPort = null;
       marketingFailedConfigSig = getMinisiteConfigSignature(MARKETING_DIR);
       marketingRetryAfter = Date.now() + 10000;
+      marketingState = { status: 'error', message: probe.reason };
+      writeProxiesFile();
       return false;
     }
 
-    // Only publish candidatePort after readiness succeeds, and compare against the gateway's active port
+    // Publish marketing upstream only after readiness succeeds
     marketingPort = candidatePort;
     marketingFailedConfigSig = '';
     marketingRetryAfter = 0;
-
-    if (restartGatewayOnPortChange && gatewayChild && publishedMarketingPort !== marketingPort) {
-      void restartGateway();
-    }
+    marketingState = {
+      status: 'ready',
+      port: candidatePort,
+      url: `http://127.0.0.1:${candidatePort}`,
+    };
+    writeProxiesFile();
     return true;
   } finally {
     marketingStarting = false;
@@ -809,7 +826,7 @@ async function syncViteMinisites() {
 
     for (const entry of sites) {
       const full = resolveMinisite(SITES_DIR, entry.client, entry.design);
-      if (full && full.type === 'vite' && (full.hasDevScript || full.hasViteConfig)) {
+      if (isManagedViteDevSite(full)) {
         desired.set(full.key, full);
       }
     }
@@ -916,10 +933,8 @@ async function syncViteMinisites() {
 
 function startGateway() {
   if (shuttingDown) return;
-  publishedMarketingPort = marketingPort;
   const child = spawnChild('gateway', 'node', [path.join(ROOT_DIR, 'server', 'index.mjs')], {
     PORT: String(GATEWAY_PORT),
-    MARKETING_DEV_URL: `http://127.0.0.1:${publishedMarketingPort}`,
     DEV_SITE_PROXIES_FILE: PROXIES_FILE,
     WATCH_INTERVAL_MS: String(WATCH_INTERVAL_MS),
   });
@@ -1063,7 +1078,7 @@ async function main() {
         console.error(`[dev] Host sites sync error: ${err.message}`);
       }
     }
-    void ensureMarketingVite({ restartGatewayOnPortChange: true });
+    void ensureMarketingVite();
     void syncViteMinisites();
     watchServerFiles();
   }, WATCH_INTERVAL_MS);

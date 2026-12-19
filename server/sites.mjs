@@ -132,6 +132,15 @@ export function resolveMinisite(sitesDir, client, design) {
 }
 
 /**
+ * Shared predicate for whether the dev supervisor launches a Vite dev server for a minisite.
+ * Build-only sites (e.g. build script + dist/index.html with no vite.config or dev script)
+ * rely on their dist/ output and are served statically rather than launched via Vite dev.
+ */
+export function isManagedViteDevSite(site) {
+  return Boolean(site && site.type === 'vite' && (site.hasDevScript || site.hasViteConfig));
+}
+
+/**
  * Scan sites/<client>/<design> and return both a flat list of sites
  * and a client-grouped catalog for the marketing site & API.
  */
