@@ -10,6 +10,9 @@ services:
     environment:
       - PORT=3000
       - HOST=0.0.0.0
+      - CHOKIDAR_USEPOLLING=true
+      - WATCH_INTERVAL_MS=500
+      - HOST_SITES_DIR=/host-sites
     volumes:
       - ./server:/app/server
       - ./scripts:/app/scripts
@@ -17,6 +20,6 @@ services:
       - ./apps/marketing/vite.config.js:/app/apps/marketing/vite.config.js
       - ./apps/marketing/src:/app/apps/marketing/src
       - ./apps/marketing/public:/app/apps/marketing/public
-      - ./sites:/app/sites
-      # Keep Linux container node_modules isolated from host macOS/Windows node_modules
-      - /app/sites/client1/design1/node_modules
+      # Mounted read-only and mirrored into /app/sites (excluding node_modules)
+      # so Linux container dependencies stay isolated from host macOS/Windows node_modules
+      - ./sites:/host-sites:ro

@@ -12,6 +12,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build-all.mjs",
     "start": "node server/index.mjs",
+    "test": "node --test tests/*.test.mjs",
     "railway:config:check": "tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext --moduleResolution nodenext .railway/railway.ts",
     "railway:config:plan": "railway config plan --file .railway/railway.ts",
     "railway:config:apply": "railway config apply --file .railway/railway.ts",
