@@ -107,13 +107,14 @@ docker compose -f compose.dev.yaml up --build
 What updates live automatically while `compose.dev.yaml` (or `pnpm dev`) is running:
 - **Marketing app edits** (`apps/marketing/src/*`) hot-reload at `http://localhost:3000/` via Vite HMR.
 - **Existing Vite minisite edits** (`sites/client1/design1/src/*`) hot-reload at `http://localhost:3000/client1/design1/` via Vite HMR.
-- **Static minisite edits** (`sites/client1/design2/*`) automatically reload open browser tabs via dev-only Server-Sent Events (`/__noslop_events`).
+- **Static minisite edits** (`sites/client1/design2/*`, including static sites with custom `root` or `spaFallback`) automatically reload open browser tabs via dev-only Server-Sent Events (`/__noslop_events`).
 - **Adding or removing a static minisite** (e.g. creating `sites/client2/concept1/index.html`) updates the open marketing portal (`/`, `/client2`) live and serves `http://localhost:3000/client2/concept1/` immediately.
-- **Adding a brand-new Vite minisite** (e.g. creating `sites/client2/app1/` with `package.json` and `vite.config.js` using `base: '/client2/app1/'`) is detected automatically — `scripts/dev.mjs` installs its workspace deps if needed, starts its Vite dev server, and wires its proxy route live without restarting Docker.
-- **Gateway edits** (`server/*.mjs`) automatically restart the Node.js gateway process while keeping Vite dev servers running.
+- **Adding or updating a Vite minisite** (e.g. creating `sites/client2/app1/` with `package.json` and `vite.config.js` using `base: '/client2/app1/'`, or changing its `package.json` dependencies) is detected automatically — `scripts/dev.mjs` installs its scoped dependencies, waits for Vite to accept connections, and wires its proxy route live without restarting Docker. In Docker dev mode, `./sites` is mounted read-only and mirrored into the container so Linux `node_modules` stay isolated from host `node_modules`.
+- **Gateway edits** (`server/*.mjs`) automatically restart the Node.js gateway process (including recovering after syntax errors) while keeping Vite dev servers running.
 
-When to rebuild the dev image (`docker compose -f compose.dev.yaml up --build`):
-- Only when changing root or `apps/marketing` dependencies in `package.json`, or modifying `Dockerfile`.
+When to restart or rebuild dev mode:
+- Restart `pnpm dev` (or `docker compose -f compose.dev.yaml restart`) if you edit `scripts/dev.mjs` itself or change `server/sites.mjs` discovery rules used by the supervisor.
+- Rebuild the dev image (`docker compose -f compose.dev.yaml up --build`) when changing root or `apps/marketing` dependencies in `package.json`, or modifying `Dockerfile`.
 
 Stop the dev container when finished:
 
@@ -144,7 +145,8 @@ pnpm build && pnpm start
 
 ### Standalone Vite Web App
 1. Create `sites/<client>/<design>/` with `package.json`, `vite.config.js` setting `base: '/<client>/<design>/'`, and `site.json` (`{ "type": "vite" }`).
-2. Run `docker compose up --build` (or `pnpm install && pnpm build` locally).
+2. In dev mode (`pnpm dev` or `docker compose -f compose.dev.yaml up --build`), the supervisor detects it automatically, installs its dependencies, and routes `/<client>/<design>/` live.
+3. Before committing or running a production build, run `pnpm install` (to update `pnpm-lock.yaml` if needed) and `docker compose up --build` (or `pnpm build`).
 
 ---
 

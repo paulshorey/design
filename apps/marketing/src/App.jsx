@@ -45,12 +45,18 @@ function useSitesCatalog() {
     loadCatalog();
 
     let events;
+    let seenConnected = false;
     if (import.meta.env.DEV && typeof EventSource !== 'undefined') {
       events = new EventSource('/__noslop_events');
       events.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type === 'sites-changed') {
+          if (msg.type === 'connected') {
+            if (seenConnected) {
+              loadCatalog();
+            }
+            seenConnected = true;
+          } else if (msg.type === 'sites-changed' || msg.type === 'site-ready') {
             loadCatalog();
           }
         } catch {

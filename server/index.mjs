@@ -15,7 +15,8 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const MARKETING_DEV_URL = process.env.MARKETING_DEV_URL || '';
 const IS_DEV = Boolean(MARKETING_DEV_URL);
-const STATIC_DEV_PROXIES = parseJsonEnv(process.env.DEV_SITE_PROXIES);
+const DEV_BOOT_ID = `${process.pid}-${Date.now()}`;
+const STATIC_DEV_PROXIES = normalizeProxyRegistry(parseJsonEnv(process.env.DEV_SITE_PROXIES)).sites;
 const DEV_SITE_PROXIES_FILE = process.env.DEV_SITE_PROXIES_FILE || '';
 
 const MARKETING_DEV_PREFIXES = new Set([
@@ -51,8 +52,13 @@ const MIME_TYPES = {
   '.map': 'application/json; charset=utf-8',
 };
 
-let cachedProxyFileMtime = -1;
-let cachedFileProxies = {};
+let cachedProxyFileSig = '';
+let cachedFileRegistry = { revision: 0, sites: {} };
+
+function parsePositiveMs(raw, fallback, min = 100) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min ? n : fallback;
+}
 
 function parseJsonEnv(raw) {
   if (!raw) return {};
@@ -63,24 +69,66 @@ function parseJsonEnv(raw) {
   }
 }
 
-function getDevSiteProxies() {
+function normalizeProxyRegistry(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { revision: 0, sites: {} };
+  }
+
+  const source =
+    raw.sites && typeof raw.sites === 'object' && !Array.isArray(raw.sites) ? raw.sites : raw;
+  const revision = Number.isFinite(raw.revision) ? raw.revision : 0;
+  const sites = {};
+
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string' && value) {
+      sites[key] = { status: 'ready', url: value };
+    } else if (value && typeof value === 'object' && typeof value.status === 'string') {
+      sites[key] = {
+        status: value.status,
+        ...(typeof value.url === 'string' ? { url: value.url } : {}),
+        ...(Number.isFinite(value.port) ? { port: value.port } : {}),
+        ...(typeof value.message === 'string' ? { message: value.message } : {}),
+      };
+    }
+  }
+
+  return { revision, sites };
+}
+
+function getDevProxyRegistry() {
   if (!DEV_SITE_PROXIES_FILE) {
-    return STATIC_DEV_PROXIES;
+    return { revision: 0, sites: { ...STATIC_DEV_PROXIES } };
   }
   try {
     const stat = fs.statSync(DEV_SITE_PROXIES_FILE);
-    if (stat.mtimeMs !== cachedProxyFileMtime) {
-      cachedFileProxies = JSON.parse(fs.readFileSync(DEV_SITE_PROXIES_FILE, 'utf8'));
-      cachedProxyFileMtime = stat.mtimeMs;
+    const sig = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+    if (sig !== cachedProxyFileSig) {
+      const parsed = JSON.parse(fs.readFileSync(DEV_SITE_PROXIES_FILE, 'utf8'));
+      cachedFileRegistry = normalizeProxyRegistry(parsed);
+      cachedProxyFileSig = sig;
     }
-    return { ...STATIC_DEV_PROXIES, ...cachedFileProxies };
+    return {
+      revision: cachedFileRegistry.revision,
+      sites: { ...STATIC_DEV_PROXIES, ...cachedFileRegistry.sites },
+    };
   } catch {
-    return STATIC_DEV_PROXIES;
+    return { revision: 0, sites: { ...STATIC_DEV_PROXIES } };
   }
 }
 
-// Dev-only SSE live-reload hub
+function getReadyProxyMap(registrySites) {
+  const ready = {};
+  for (const [key, entry] of Object.entries(registrySites)) {
+    if (entry.status === 'ready' && entry.url) {
+      ready[key] = entry.url;
+    }
+  }
+  return ready;
+}
+
+// Dev-only SSE live-reload hub and active upgrade socket tracker
 const sseClients = new Set();
+const activeUpgradeSockets = new Set();
 
 function broadcastDevEvent(payload) {
   if (!IS_DEV || sseClients.size === 0) return;
@@ -96,10 +144,41 @@ function broadcastDevEvent(payload) {
 
 let sitesWatcher = null;
 let sseHeartbeat = null;
+let previousProxySites = IS_DEV ? getDevProxyRegistry().sites : {};
+
+function pollProxyRegistryChanges() {
+  const current = getDevProxyRegistry().sites;
+  const allKeys = new Set([...Object.keys(previousProxySites), ...Object.keys(current)]);
+  const changedKeys = [];
+  const newlyReady = [];
+
+  for (const key of allKeys) {
+    const prev = previousProxySites[key];
+    const next = current[key];
+    const prevSig = prev ? `${prev.status}:${prev.url || ''}:${prev.message || ''}` : '';
+    const nextSig = next ? `${next.status}:${next.url || ''}:${next.message || ''}` : '';
+    if (prevSig !== nextSig) {
+      changedKeys.push(key);
+      if (next?.status === 'ready' && prev?.status !== 'ready') {
+        newlyReady.push(key);
+      }
+    }
+  }
+
+  previousProxySites = current;
+
+  if (changedKeys.length > 0) {
+    broadcastDevEvent({ type: 'sites-changed', sites: changedKeys });
+  }
+  for (const siteKey of newlyReady) {
+    broadcastDevEvent({ type: 'site-ready', siteKey });
+  }
+}
 
 if (IS_DEV) {
   sitesWatcher = createSitesWatcher(SITES_DIR, {
-    intervalMs: Number(process.env.WATCH_INTERVAL_MS || 500),
+    intervalMs: parsePositiveMs(process.env.WATCH_INTERVAL_MS, 500),
+    onPoll: pollProxyRegistryChanges,
     onChange({ catalogChanged, touchedSites }) {
       if (catalogChanged) {
         broadcastDevEvent({ type: 'sites-changed', sites: touchedSites });
@@ -144,6 +223,14 @@ function buildStaticLiveReloadSnippet(siteKey) {
 </script>\n`;
 }
 
+function injectBeforeBodyClose(rawHtml, snippet) {
+  const idx = rawHtml.toLowerCase().lastIndexOf('</body>');
+  if (idx >= 0) {
+    return `${rawHtml.slice(0, idx)}${snippet}${rawHtml.slice(idx)}`;
+  }
+  return `${rawHtml}${snippet}`;
+}
+
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload, null, 2);
   res.writeHead(statusCode, {
@@ -160,6 +247,80 @@ function escapeHtml(value) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+function sendDevSiteStatusPage(req, res, site, devEntry) {
+  const status = devEntry?.status || 'starting';
+  const isError = status === 'error';
+  const heading =
+    status === 'installing'
+      ? `Installing dependencies for ${site.title}…`
+      : isError
+        ? `${site.title} failed to start`
+        : `Starting Vite dev server for ${site.title}…`;
+  const detail =
+    devEntry?.message ||
+    (status === 'installing'
+      ? 'Running workspace dependency installation. This page will reload automatically once Vite is ready.'
+      : isError
+        ? 'Check the dev server logs and save a fix in package.json or vite.config.js to trigger an automatic retry.'
+        : 'Waiting for the Vite dev server to accept connections. This page will reload automatically when ready.');
+
+  const safeKey = JSON.stringify(site.key);
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(heading)} — noslop.design dev</title>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: #f5f3ee; color: #111110; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+    main { max-width: 560px; border-top: 2px solid ${isError ? '#d9381e' : '#111110'}; padding-top: 20px; }
+    .code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; letter-spacing: 0.12em; color: ${isError ? '#d9381e' : '#4a4945'}; text-transform: uppercase; }
+    h1 { font-size: 1.75rem; margin: 8px 0 12px; letter-spacing: -0.02em; }
+    p { line-height: 1.6; color: #4a4945; }
+    code { background: #e8e4dc; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+    a { color: #111110; font-weight: 600; text-decoration: none; border-bottom: 1.5px solid #111110; padding-bottom: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="code">DEV / ${escapeHtml(status)}</div>
+    <h1>${escapeHtml(heading)}</h1>
+    <p>${escapeHtml(detail)}</p>
+    <p>Site: <code>sites/${escapeHtml(site.key)}/</code></p>
+    <p><a href="/${escapeHtml(site.client)}">Back to /${escapeHtml(site.client)}</a></p>
+  </main>
+  <script>
+  (() => {
+    if (typeof EventSource === 'undefined') return;
+    const es = new EventSource('/__noslop_events');
+    es.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'site-ready' && msg.siteKey === ${safeKey}) {
+          window.location.reload();
+        }
+      } catch {}
+    };
+  })();
+  </script>
+</body>
+</html>`;
+
+  const buf = Buffer.from(html, 'utf8');
+  res.writeHead(503, {
+    'content-type': 'text/html; charset=utf-8',
+    'content-length': buf.length,
+    'cache-control': 'no-store',
+    'retry-after': '2',
+    'x-noslop-route': `dev-status:${site.key}:${status}`,
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(buf);
 }
 
 function sendNotFound(res, pathname, parentLink = '/') {
@@ -235,17 +396,21 @@ function findStaticFile(rootDir, relativePath) {
   return null;
 }
 
-function streamFile(req, res, filePath, stat, routeLabel, liveReloadSiteKey = '') {
+function streamFile(req, res, filePath, stat, routeLabel, liveReloadSiteKey = '', pathname = '/', parentLink = '/') {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   const isHtml = ext === '.html';
 
   if (IS_DEV && isHtml && liveReloadSiteKey) {
-    const rawHtml = fs.readFileSync(filePath, 'utf8');
+    let rawHtml;
+    try {
+      rawHtml = fs.readFileSync(filePath, 'utf8');
+    } catch {
+      sendNotFound(res, pathname, parentLink);
+      return;
+    }
     const snippet = buildStaticLiveReloadSnippet(liveReloadSiteKey);
-    const body = rawHtml.includes('</body>')
-      ? rawHtml.replace('</body>', `${snippet}</body>`)
-      : `${rawHtml}${snippet}`;
+    const body = injectBeforeBodyClose(rawHtml, snippet);
     const buf = Buffer.from(body, 'utf8');
     res.writeHead(200, {
       'content-type': contentType,
@@ -280,7 +445,15 @@ function streamFile(req, res, filePath, stat, routeLabel, liveReloadSiteKey = ''
     return;
   }
 
-  fs.createReadStream(filePath).pipe(res);
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      sendNotFound(res, pathname, parentLink);
+    } else {
+      res.destroy();
+    }
+  });
+  stream.pipe(res);
 }
 
 function isLikelyPageNavigation(req, relPath) {
@@ -300,14 +473,32 @@ function serveFromDirectory(
 ) {
   const found = findStaticFile(rootDir, relPath);
   if (found) {
-    streamFile(req, res, found.filePath, found.stat, routeLabel, liveReloadSiteKey);
+    streamFile(
+      req,
+      res,
+      found.filePath,
+      found.stat,
+      routeLabel,
+      liveReloadSiteKey,
+      pathname,
+      parentLink,
+    );
     return;
   }
 
   if (spaFallback && isLikelyPageNavigation(req, relPath)) {
     const indexFound = findStaticFile(rootDir, 'index.html');
     if (indexFound) {
-      streamFile(req, res, indexFound.filePath, indexFound.stat, `${routeLabel}:spa`);
+      streamFile(
+        req,
+        res,
+        indexFound.filePath,
+        indexFound.stat,
+        `${routeLabel}:spa`,
+        liveReloadSiteKey,
+        pathname,
+        parentLink,
+      );
       return;
     }
   }
@@ -339,7 +530,7 @@ function handleRequest(req, res) {
       'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'connected', bootId: DEV_BOOT_ID })}\n\n`);
     sseClients.add(res);
     req.on('close', () => {
       sseClients.delete(res);
@@ -348,10 +539,13 @@ function handleRequest(req, res) {
   }
 
   if (IS_DEV && pathname === '/__noslop_dev_status') {
+    const registry = getDevProxyRegistry();
     sendJson(res, 200, {
       mode: 'development',
+      bootId: DEV_BOOT_ID,
       marketingDevUrl: MARKETING_DEV_URL,
-      devSiteProxies: getDevSiteProxies(),
+      devSiteProxies: getReadyProxyMap(registry.sites),
+      devSites: registry.sites,
       sseClients: sseClients.size,
     });
     return;
@@ -369,6 +563,19 @@ function handleRequest(req, res) {
 
   if (pathname === '/api/sites') {
     const catalog = discoverSites(SITES_DIR);
+    if (IS_DEV) {
+      const registry = getDevProxyRegistry().sites;
+      for (const site of catalog.sites) {
+        if (site.type === 'vite') {
+          const entry = registry[site.key];
+          site.ready = entry?.status === 'ready';
+          site.devStatus = entry?.status || 'starting';
+          if (entry?.message) {
+            site.devMessage = entry.message;
+          }
+        }
+      }
+    }
     sendJson(res, 200, {
       domain: 'noslop.design',
       mode: IS_DEV ? 'development' : 'production',
@@ -378,7 +585,7 @@ function handleRequest(req, res) {
   }
 
   const segments = pathname.split('/').filter(Boolean);
-  const devSiteProxies = IS_DEV ? getDevSiteProxies() : {};
+  const devRegistrySites = IS_DEV ? getDevProxyRegistry().sites : {};
 
   // Level-2+ paths: check for a standalone minisite at sites/<client>/<design>
   if (segments.length >= 2) {
@@ -395,11 +602,16 @@ function handleRequest(req, res) {
         return;
       }
 
-      // Dev-mode Vite HMR proxy for this minisite
-      const devTarget = devSiteProxies[site.key];
-      if (devTarget) {
-        proxyHttpRequest(req, res, devTarget);
-        return;
+      if (IS_DEV) {
+        const devEntry = devRegistrySites[site.key];
+        if (devEntry?.status === 'ready' && devEntry.url) {
+          proxyHttpRequest(req, res, devEntry.url);
+          return;
+        }
+        if (site.type === 'vite' && (site.hasDevScript || site.hasViteConfig)) {
+          sendDevSiteStatusPage(req, res, site, devEntry);
+          return;
+        }
       }
 
       // Custom Node.js server proxy minisite
@@ -433,7 +645,16 @@ function handleRequest(req, res) {
 
     const marketingAsset = findStaticFile(MARKETING_DIST, pathname);
     if (marketingAsset) {
-      streamFile(req, res, marketingAsset.filePath, marketingAsset.stat, 'marketing:asset');
+      streamFile(
+        req,
+        res,
+        marketingAsset.filePath,
+        marketingAsset.stat,
+        'marketing:asset',
+        '',
+        pathname,
+        `/${segments[0]}`,
+      );
       return;
     }
 
@@ -464,13 +685,20 @@ function handleUpgrade(req, socket, head) {
     return;
   }
 
+  if (IS_DEV) {
+    activeUpgradeSockets.add(socket);
+    socket.once('close', () => {
+      activeUpgradeSockets.delete(socket);
+    });
+  }
+
   const segments = parsed.pathname.split('/').filter(Boolean);
   if (segments.length >= 2) {
     const key = `${segments[0]}/${segments[1]}`;
-    const devSiteProxies = IS_DEV ? getDevSiteProxies() : {};
-    const devTarget = devSiteProxies[key];
-    if (devTarget) {
-      proxyWsUpgrade(req, socket, head, devTarget);
+    const devRegistrySites = IS_DEV ? getDevProxyRegistry().sites : {};
+    const devEntry = devRegistrySites[key];
+    if (devEntry?.status === 'ready' && devEntry.url) {
+      proxyWsUpgrade(req, socket, head, devEntry.url);
       return;
     }
 
@@ -479,6 +707,11 @@ function handleUpgrade(req, socket, head) {
       proxyWsUpgrade(req, socket, head, site.target, {
         stripPrefixPath: site.stripPrefix ? `/${site.key}` : '',
       });
+      return;
+    }
+
+    if (IS_DEV && site?.type === 'vite') {
+      socket.destroy();
       return;
     }
   }
@@ -494,22 +727,44 @@ function handleUpgrade(req, socket, head) {
 const server = http.createServer(handleRequest);
 server.on('upgrade', handleUpgrade);
 
-function shutdown() {
-  sitesWatcher?.close();
-  if (sseHeartbeat) clearInterval(sseHeartbeat);
-  for (const res of sseClients) {
-    try {
-      res.end();
-    } catch {
-      // ignore
-    }
-  }
-  server.close(() => process.exit(0));
-  server.closeAllConnections?.();
-}
+if (IS_DEV) {
+  let shuttingDown = false;
+  function shutdownDev() {
+    if (shuttingDown) return;
+    shuttingDown = true;
 
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+    sitesWatcher?.close();
+    if (sseHeartbeat) clearInterval(sseHeartbeat);
+
+    for (const res of sseClients) {
+      try {
+        res.end();
+        res.socket?.destroy();
+      } catch {
+        // ignore
+      }
+    }
+    sseClients.clear();
+
+    for (const socket of activeUpgradeSockets) {
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+    }
+    activeUpgradeSockets.clear();
+
+    const forceExit = setTimeout(() => process.exit(0), 1000);
+    forceExit.unref?.();
+
+    server.close(() => process.exit(0));
+    server.closeAllConnections?.();
+  }
+
+  process.on('SIGINT', shutdownDev);
+  process.on('SIGTERM', shutdownDev);
+}
 
 server.listen(PORT, HOST, () => {
   const catalog = discoverSites(SITES_DIR);

@@ -1,7 +1,107 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveMinisite } from './sites.mjs';
 
-const IGNORED_DIRS = new Set(['node_modules', 'dist', '.git', '.vite']);
+const ALWAYS_IGNORED_DIRS = new Set(['node_modules', '.git', '.vite']);
+
+/**
+ * Determine whether a directory under sites/ should be ignored during watching or syncing.
+ * Always ignores node_modules, .git, and .vite.
+ * Ignores <client>/<design>/dist only for Vite minisites (so static sites with root: "dist" are watched).
+ */
+export function shouldIgnoreSitesDir(rootDir, currentDir, dirName) {
+  if (ALWAYS_IGNORED_DIRS.has(dirName)) return true;
+  if (dirName === 'dist') {
+    const rel = path.relative(rootDir, currentDir).split(path.sep).filter(Boolean);
+    if (rel.length === 2) {
+      const site = resolveMinisite(rootDir, rel[0], rel[1]);
+      if (site && site.type === 'vite') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Mirror host-mounted sites/ into container-local sites/, skipping node_modules,
+ * .git, .vite, and Vite dist/ directories so Linux container dependencies stay
+ * isolated from host macOS/Windows node_modules.
+ */
+export function syncHostSitesDir(
+  hostRoot,
+  targetRoot,
+  currentHost = hostRoot,
+  currentTarget = targetRoot,
+) {
+  let hostEntries;
+  try {
+    hostEntries = fs.readdirSync(currentHost, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  fs.mkdirSync(currentTarget, { recursive: true });
+  const seenNames = new Set();
+
+  for (const entry of hostEntries) {
+    if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+    if (entry.isDirectory() && shouldIgnoreSitesDir(hostRoot, currentHost, entry.name)) {
+      continue;
+    }
+
+    seenNames.add(entry.name);
+    const srcPath = path.join(currentHost, entry.name);
+    const destPath = path.join(currentTarget, entry.name);
+
+    if (entry.isDirectory()) {
+      syncHostSitesDir(hostRoot, targetRoot, srcPath, destPath);
+    } else if (entry.isFile()) {
+      try {
+        const srcStat = fs.statSync(srcPath);
+        let shouldCopy = true;
+        try {
+          const destStat = fs.statSync(destPath);
+          if (
+            destStat.isFile() &&
+            destStat.size === srcStat.size &&
+            Math.abs(destStat.mtimeMs - srcStat.mtimeMs) <= 1
+          ) {
+            shouldCopy = false;
+          }
+        } catch {
+          // destination does not exist yet
+        }
+        if (shouldCopy) {
+          fs.copyFileSync(srcPath, destPath);
+          fs.utimesSync(destPath, srcStat.atime, srcStat.mtime);
+        }
+      } catch {
+        // Ignore transient file writes on host
+      }
+    }
+  }
+
+  let targetEntries;
+  try {
+    targetEntries = fs.readdirSync(currentTarget, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  for (const entry of targetEntries) {
+    if (seenNames.has(entry.name)) continue;
+    if (entry.isDirectory() && shouldIgnoreSitesDir(hostRoot, currentHost, entry.name)) {
+      // Preserve container-owned node_modules / .vite / Vite dist for existing minisites
+      continue;
+    }
+    try {
+      fs.rmSync(path.join(currentTarget, entry.name), { recursive: true, force: true });
+    } catch {
+      // ignore transient cleanup errors
+    }
+  }
+}
 
 function snapshotDir(rootDir, currentDir = rootDir, result = new Map()) {
   let entries;
@@ -15,7 +115,7 @@ function snapshotDir(rootDir, currentDir = rootDir, result = new Map()) {
     if (entry.name.startsWith('.')) continue;
     const fullPath = path.join(currentDir, entry.name);
     if (entry.isDirectory()) {
-      if (IGNORED_DIRS.has(entry.name)) continue;
+      if (shouldIgnoreSitesDir(rootDir, currentDir, entry.name)) continue;
       snapshotDir(rootDir, fullPath, result);
     } else if (entry.isFile()) {
       try {
@@ -49,12 +149,14 @@ function diffSnapshots(prev, next) {
  * Lightweight polling watcher for sites/<client>/<design>.
  * Polling avoids dropped inotify/FSEvents notifications across Docker bind mounts.
  */
-export function createSitesWatcher(sitesDir, { intervalMs = 500, onChange }) {
+export function createSitesWatcher(sitesDir, { intervalMs = 500, onChange, onPoll } = {}) {
+  const safeInterval = Number.isFinite(intervalMs) && intervalMs >= 100 ? intervalMs : 500;
   let previous = snapshotDir(sitesDir);
   let closed = false;
 
   const timer = setInterval(() => {
     if (closed) return;
+    onPoll?.();
     const current = snapshotDir(sitesDir);
     const changes = diffSnapshots(previous, current);
     previous = current;
@@ -82,12 +184,12 @@ export function createSitesWatcher(sitesDir, { intervalMs = 500, onChange }) {
       }
     }
 
-    onChange({
+    onChange?.({
       catalogChanged,
       touchedSites: Array.from(touchedSites),
       changes,
     });
-  }, intervalMs);
+  }, safeInterval);
 
   timer.unref?.();
 

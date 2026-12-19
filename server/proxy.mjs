@@ -92,11 +92,16 @@ export function proxyWsUpgrade(req, clientSocket, head, targetBaseUrl, options =
     clientSocket.pipe(upstreamSocket);
   });
 
-  upstreamSocket.on('error', () => {
-    clientSocket.destroy();
-  });
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    if (!upstreamSocket.destroyed) upstreamSocket.destroy();
+    if (!clientSocket.destroyed) clientSocket.destroy();
+  };
 
-  clientSocket.on('error', () => {
-    upstreamSocket.destroy();
-  });
+  upstreamSocket.on('error', cleanup);
+  upstreamSocket.on('close', cleanup);
+  clientSocket.on('error', cleanup);
+  clientSocket.on('close', cleanup);
 }
