@@ -19,15 +19,17 @@ function useSitesCatalog() {
 
   useEffect(() => {
     let active = true;
+    let requestSeq = 0;
 
     function loadCatalog() {
+      const seq = ++requestSeq;
       fetch('/api/sites', { cache: 'no-store' })
         .then((res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.json();
         })
         .then((data) => {
-          if (!active) return;
+          if (!active || seq !== requestSeq) return;
           setState({
             loading: false,
             clients: data.clients || [],
@@ -37,7 +39,7 @@ function useSitesCatalog() {
           });
         })
         .catch((err) => {
-          if (!active) return;
+          if (!active || seq !== requestSeq) return;
           setState((prev) => ({ ...prev, loading: false, error: err.message }));
         });
     }

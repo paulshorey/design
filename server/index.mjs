@@ -207,14 +207,18 @@ if (IS_DEV) {
 
 function buildStaticLiveReloadSnippet(siteKey) {
   const safeKey = JSON.stringify(siteKey);
+  const safeBootId = JSON.stringify(DEV_BOOT_ID);
   return `\n<script>
 (() => {
   if (typeof EventSource === 'undefined') return;
+  const initialBootId = ${safeBootId};
   const es = new EventSource('/__noslop_events');
   es.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
-      if (msg.type === 'static-changed' && msg.siteKey === ${safeKey}) {
+      if (msg.type === 'connected' && msg.bootId && msg.bootId !== initialBootId) {
+        window.location.reload();
+      } else if (msg.type === 'static-changed' && msg.siteKey === ${safeKey}) {
         window.location.reload();
       }
     } catch {}
@@ -426,9 +430,11 @@ function sendNotFound(res, pathname, parentLink = '/') {
 function getSafeFilePath(rootDir, relativePath) {
   const normalizedRoot = path.resolve(rootDir);
   const cleaned = relativePath.replace(/^\/+/, '');
-  const segments = cleaned.split('/').filter(Boolean);
-  if (segments.some((seg) => seg === '.env' || seg.startsWith('.env.'))) {
-    return null;
+  if (IS_DEV) {
+    const segments = cleaned.split('/').filter(Boolean);
+    if (segments.some((seg) => seg === '.env' || seg.startsWith('.env.'))) {
+      return null;
+    }
   }
   const candidate = path.resolve(normalizedRoot, cleaned);
   if (candidate !== normalizedRoot && !candidate.startsWith(normalizedRoot + path.sep)) {

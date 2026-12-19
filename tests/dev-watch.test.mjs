@@ -297,10 +297,10 @@ test('production mode disables dev endpoints and static live-reload injection', 
   }
 });
 
-test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readiness/retry, and WS restart', async () => {
+test('full dev mode: marketing/minisite port collision, abbreviated deps, default-base Vite, static bootId reload, and WS restart', async () => {
   const gatewayPort = 3461;
   const marketingPort = 5373;
-  const occupiedPort = marketingPort + 2; // 5375 (5374 goes to existing client1/design1)
+  const occupiedMinisitePort = marketingPort + 3; // also occupy a minisite port
 
   // Unique fixtures owned solely by this test run so existing developer sites/ files are never touched
   const tempClientDir = fs.mkdtempSync(path.join(SITES_DIR, 'devtest_'));
@@ -313,12 +313,22 @@ test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readi
   const lockfilePath = path.join(ROOT_DIR, 'pnpm-lock.yaml');
   const lockfileBefore = fs.readFileSync(lockfilePath, 'utf8');
 
-  // Occupy port 5375 with an unrelated HTTP server to prove port-collision isolation
+  // Occupy BOTH the requested marketing port AND a minisite port with unrelated servers
+  const unrelatedMarketingServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('UNRELATED_MARKETING_SERVICE');
+  });
+  await new Promise((resolve) =>
+    unrelatedMarketingServer.listen(marketingPort, '127.0.0.1', resolve),
+  );
+
   const unrelatedServer = http.createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end('UNRELATED_SERVICE');
   });
-  await new Promise((resolve) => unrelatedServer.listen(occupiedPort, '127.0.0.1', resolve));
+  await new Promise((resolve) =>
+    unrelatedServer.listen(occupiedMinisitePort, '127.0.0.1', resolve),
+  );
 
   const devChild = spawn('node', [path.join(ROOT_DIR, 'scripts', 'dev.mjs')], {
     cwd: ROOT_DIR,
@@ -344,7 +354,11 @@ test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readi
 
     const baselineHome = await fetchText(`http://127.0.0.1:${gatewayPort}/`);
     assert.equal(baselineHome.status, 200);
-    assert.match(baselineHome.text, /@vite\/client/);
+    assert.match(baselineHome.text, /\/@vite\/client/);
+    assert.equal(baselineHome.text.includes('UNRELATED_MARKETING_SERVICE'), false);
+
+    const initialDevStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`)).json;
+    assert.notEqual(initialDevStatus.marketingDevUrl, `http://127.0.0.1:${marketingPort}`);
 
     const baselineDesign1 = await fetchText(`http://127.0.0.1:${gatewayPort}/client1/design1/`);
     assert.equal(baselineDesign1.status, 200);
@@ -353,6 +367,7 @@ test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readi
     const baselineDesign2 = await fetchText(`http://127.0.0.1:${gatewayPort}/client1/design2/`);
     assert.equal(baselineDesign2.status, 200);
     assert.match(baselineDesign2.text, /\/__noslop_events/);
+    assert.equal(baselineDesign2.text.includes(initialDevStatus.bootId), true);
 
     // Connect SSE stream
     sse = connectSse(`http://127.0.0.1:${gatewayPort}/__noslop_events`);
@@ -412,11 +427,11 @@ test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readi
       false,
     );
 
-    // 3. New Vite minisite with stale installed version + port collision avoidance + lockfile untouched
+    // 3. New Vite minisite with abbreviated semver ("^6"), stale installed version, and default-base vite.config.js
     const viteKey = `${clientSlug}/vitedemo`;
     const viteDemoDir = path.join(tempClientDir, 'vitedemo');
     fs.mkdirSync(path.join(viteDemoDir, 'node_modules', 'vite'), { recursive: true });
-    // Plant an incompatible stale version (0.0.1 vs ^6.2.0) to verify supervisor reconciles it via pnpm
+    // Plant an incompatible stale version (0.0.1 vs ^6) without .noslop-dep-sig so pnpm reconciles it
     fs.writeFileSync(
       path.join(viteDemoDir, 'node_modules', 'vite', 'package.json'),
       JSON.stringify({ name: 'vite', version: '0.0.1' }),
@@ -429,16 +444,18 @@ test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readi
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
-        devDependencies: { vite: '^6.2.0' },
+        devDependencies: { vite: '^6' },
       }),
     );
+    // Deliberately omit `base` in vite.config.js to verify supervisor injects `--base /<client>/<design>/`
+    fs.writeFileSync(path.join(viteDemoDir, 'vite.config.js'), 'export default {};\n');
     fs.writeFileSync(
-      path.join(viteDemoDir, 'vite.config.js'),
-      `export default { base: '/${viteKey}/' };\n`,
+      path.join(viteDemoDir, 'main.js'),
+      "document.body.dataset.loaded = 'ok';\n",
     );
     fs.writeFileSync(
       path.join(viteDemoDir, 'index.html'),
-      '<!doctype html><html><body><h1>Dynamic Vite OK</h1></body></html>',
+      '<!doctype html><html><body><h1>Dynamic Vite OK</h1><script type="module" src="./main.js"></script></body></html>',
     );
 
     await waitFor(async () => {
@@ -450,14 +467,21 @@ test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readi
       fs.readFileSync(path.join(viteDemoDir, 'node_modules', 'vite', 'package.json'), 'utf8'),
     );
     assert.equal(installedVitePkg.version.startsWith('6.'), true);
+    assert.equal(fs.existsSync(path.join(viteDemoDir, 'node_modules', '.noslop-dep-sig')), true);
 
     const viteStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`)).json;
-    assert.notEqual(viteStatus.devSites[viteKey].port, occupiedPort);
+    assert.notEqual(viteStatus.devSites[viteKey].port, occupiedMinisitePort);
 
     const viteRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${viteKey}/`);
     assert.equal(viteRes.status, 200);
     assert.match(viteRes.text, /Dynamic Vite OK/);
+    assert.equal(viteRes.text.includes(`/${viteKey}/@vite/client`), true);
     assert.equal(viteRes.text.includes('UNRELATED_SERVICE'), false);
+
+    // Verify minisite JS asset routes cleanly through the minisite prefix
+    const viteJsRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${viteKey}/main.js`);
+    assert.equal(viteJsRes.status, 200);
+    assert.match(viteJsRes.text, /loaded/);
     assert.equal(fs.readFileSync(lockfilePath, 'utf8'), lockfileBefore);
 
     // 4. Vite returning HTTP 404 (missing index.html) stays unready -> error -> recovers when index.html added
@@ -567,6 +591,7 @@ test('full dev mode: static SPA/dist reload, .env blocking, Vite discovery/readi
     wsSocket?.destroy();
     await stopProcess(devChild);
     await new Promise((resolve) => unrelatedServer.close(resolve));
+    await new Promise((resolve) => unrelatedMarketingServer.close(resolve));
     fs.rmSync(tempClientDir, { recursive: true, force: true });
     fs.rmSync(tempServerFile, { force: true });
   }

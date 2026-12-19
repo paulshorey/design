@@ -20,7 +20,7 @@ function parsePositiveMs(raw, fallback, min = 100) {
 }
 
 const GATEWAY_PORT = Number(process.env.PORT || 3000);
-const MARKETING_PORT = Number(process.env.MARKETING_PORT || 5173);
+const REQUESTED_MARKETING_PORT = Number(process.env.MARKETING_PORT || 5173);
 const WATCH_INTERVAL_MS = parsePositiveMs(process.env.WATCH_INTERVAL_MS, 500);
 const VITE_READY_TIMEOUT_MS = parsePositiveMs(process.env.VITE_READY_TIMEOUT_MS, 15000, 1000);
 const HOST_SITES_DIR = process.env.HOST_SITES_DIR ? path.resolve(process.env.HOST_SITES_DIR) : '';
@@ -29,11 +29,16 @@ const PROXIES_FILE = path.join(os.tmpdir(), `noslop-dev-proxies-${process.pid}.j
 const DEP_SIG_MARKER = '.noslop-dep-sig';
 
 let shuttingDown = false;
-let nextPort = MARKETING_PORT + 1;
+let marketingPort = REQUESTED_MARKETING_PORT;
+let nextPort = REQUESTED_MARKETING_PORT + 1;
 let proxyRevision = 0;
 let siteGeneration = 0;
 
 let marketingChild = null;
+let marketingStarting = false;
+let marketingFailedConfigSig = '';
+let marketingRetryAfter = 0;
+
 let gatewayChild = null;
 let gatewayRestarting = false;
 let gatewayRestartPending = false;
@@ -138,73 +143,20 @@ function hasDeclaredDeps(pkg) {
   );
 }
 
-function parseSemver(version) {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || '').trim());
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function compareSemver(a, b) {
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return 0;
-}
-
 /**
- * Conservative semver matcher for common package.json specifiers (exact, ^, ~, >=, *).
- * Returns false on unrecognized ranges so pnpm performs authoritative reconciliation.
+ * Check that every declared direct dependency directory exists in node_modules.
+ * Actual version/protocol resolution (semver ranges, abbreviated ranges, workspace:, file:, npm:)
+ * is delegated authoritatively to pnpm and tracked via DEP_SIG_MARKER.
  */
-function satisfiesSimpleRange(installedVersion, rawSpec) {
-  const spec = String(rawSpec || '').trim();
-  if (!spec || spec === '*' || spec === 'latest') return Boolean(parseSemver(installedVersion));
-
-  const inst = parseSemver(installedVersion);
-  if (!inst) return false;
-
-  if (spec.startsWith('^')) {
-    const min = parseSemver(spec.slice(1));
-    if (!min) return false;
-    if (compareSemver(inst, min) < 0) return false;
-    if (min[0] > 0) return inst[0] === min[0];
-    if (min[1] > 0) return inst[0] === 0 && inst[1] === min[1];
-    return inst[0] === 0 && inst[1] === 0 && inst[2] === min[2];
-  }
-
-  if (spec.startsWith('~')) {
-    const min = parseSemver(spec.slice(1));
-    if (!min) return false;
-    return compareSemver(inst, min) >= 0 && inst[0] === min[0] && inst[1] === min[1];
-  }
-
-  if (spec.startsWith('>=')) {
-    const min = parseSemver(spec.slice(2));
-    if (!min) return false;
-    return compareSemver(inst, min) >= 0;
-  }
-
-  const exact = parseSemver(spec);
-  if (exact && spec === `${exact[0]}.${exact[1]}.${exact[2]}`) {
-    return compareSemver(inst, exact) === 0;
-  }
-
-  return false;
-}
-
-function areDeclaredDepsSatisfied(siteDir, pkg) {
+function areDeclaredDepsPresent(siteDir, pkg) {
   if (!pkg) return true;
   const required = {
     ...(pkg.dependencies || {}),
     ...(pkg.devDependencies || {}),
   };
-  for (const [depName, spec] of Object.entries(required)) {
-    const depPkgPath = path.join(siteDir, 'node_modules', ...depName.split('/'), 'package.json');
-    try {
-      const depPkg = JSON.parse(fs.readFileSync(depPkgPath, 'utf8'));
-      if (!satisfiesSimpleRange(depPkg.version, spec)) {
-        return false;
-      }
-    } catch {
+  for (const depName of Object.keys(required)) {
+    const depPath = path.join(siteDir, 'node_modules', ...depName.split('/'));
+    if (!fs.existsSync(depPath)) {
       return false;
     }
   }
@@ -295,32 +247,6 @@ function killChildWithFallback(child, timeoutMs = 2000) {
   });
 }
 
-function startMarketingVite() {
-  const localViteBin = path.join(MARKETING_DIR, 'node_modules', '.bin', 'vite');
-  if (fs.existsSync(localViteBin)) {
-    marketingChild = spawnChild(
-      'marketing',
-      localViteBin,
-      ['--host', '127.0.0.1', '--port', String(MARKETING_PORT), '--strictPort'],
-      {},
-      MARKETING_DIR,
-    );
-    return;
-  }
-
-  marketingChild = spawnChild('marketing', 'pnpm', [
-    '--dir',
-    MARKETING_DIR,
-    'exec',
-    'vite',
-    '--host',
-    '127.0.0.1',
-    '--port',
-    String(MARKETING_PORT),
-    '--strictPort',
-  ]);
-}
-
 function isPortFree(port) {
   return new Promise((resolve) => {
     const tester = net.createServer();
@@ -333,15 +259,25 @@ function isPortFree(port) {
   });
 }
 
-async function allocateFreePort() {
-  const reserved = new Set([GATEWAY_PORT, MARKETING_PORT]);
+async function allocateFreePort(preferredPort = null) {
+  const reserved = new Set([GATEWAY_PORT]);
+  if (marketingChild && marketingChild.exitCode === null && marketingChild.signalCode === null) {
+    reserved.add(marketingPort);
+  }
   for (const state of siteStates.values()) {
     if (Number.isFinite(state.port)) reserved.add(state.port);
   }
 
+  if (Number.isFinite(preferredPort) && !reserved.has(preferredPort)) {
+    if (await isPortFree(preferredPort)) {
+      if (preferredPort >= nextPort) nextPort = preferredPort + 1;
+      return preferredPort;
+    }
+  }
+
   for (let attempts = 0; attempts < 200; attempts++) {
     const candidate = nextPort++;
-    if (nextPort > 60000) nextPort = MARKETING_PORT + 1;
+    if (nextPort > 60000) nextPort = REQUESTED_MARKETING_PORT + 1;
     if (reserved.has(candidate)) continue;
     if (await isPortFree(candidate)) {
       return candidate;
@@ -351,7 +287,16 @@ async function allocateFreePort() {
 }
 
 function resolveViteCommand(site, port) {
-  const args = ['--host', '127.0.0.1', '--port', String(port), '--strictPort'];
+  // Explicitly enforce --strictPort and --base so even copied default-config Vite apps route cleanly
+  const args = [
+    '--host',
+    '127.0.0.1',
+    '--port',
+    String(port),
+    '--strictPort',
+    '--base',
+    site.urlPath,
+  ];
   const localViteBin = path.join(site.siteDir, 'node_modules', '.bin', 'vite');
   if (fs.existsSync(localViteBin)) {
     return {
@@ -375,10 +320,11 @@ function resolveViteCommand(site, port) {
 }
 
 /**
- * Probe the Vite entry route and verify a 2xx response containing Vite's HMR client script.
- * Prevents declaring readiness on 404 (missing index.html), 500 (broken transform), or an unrelated service.
+ * Probe a Vite entry route and verify a 2xx response containing the expected base-prefixed
+ * Vite HMR client script (e.g., `/<client>/<design>/@vite/client` or `/@vite/client`).
  */
 function probeViteAppOnce(port, urlPath) {
+  const expectedClientPath = `${urlPath.endsWith('/') ? urlPath : `${urlPath}/`}@vite/client`;
   return new Promise((resolve) => {
     const req = http.request(
       {
@@ -399,7 +345,8 @@ function probeViteAppOnce(port, urlPath) {
           }
         });
         res.on('end', () => {
-          const isViteHtml = statusCode >= 200 && statusCode < 300 && body.includes('@vite/client');
+          const isViteHtml =
+            statusCode >= 200 && statusCode < 300 && body.includes(expectedClientPath);
           resolve({ ready: isViteHtml, statusCode });
         });
         res.on('error', () => resolve({ ready: false, statusCode }));
@@ -421,7 +368,7 @@ function delay(ms) {
   });
 }
 
-async function waitForViteReady(site, port, child, timeoutMs = VITE_READY_TIMEOUT_MS) {
+async function waitForViteReady(urlPath, port, child, timeoutMs = VITE_READY_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
   let lastStatus = 0;
 
@@ -434,7 +381,7 @@ async function waitForViteReady(site, port, child, timeoutMs = VITE_READY_TIMEOU
       };
     }
 
-    const probe = await probeViteAppOnce(port, site.urlPath);
+    const probe = await probeViteAppOnce(port, urlPath);
     if (probe.statusCode > 0) {
       lastStatus = probe.statusCode;
     }
@@ -454,9 +401,96 @@ async function waitForViteReady(site, port, child, timeoutMs = VITE_READY_TIMEOU
 
   const detail =
     lastStatus > 0
-      ? `Vite returned HTTP ${lastStatus} on ${site.urlPath} (missing index.html or app error)`
+      ? `Vite returned HTTP ${lastStatus} on ${urlPath} (missing index.html, wrong base, or app error)`
       : `Timed out waiting for Vite on port ${port}`;
   return { ok: false, reason: detail };
+}
+
+async function ensureMarketingVite({ restartGatewayOnPortChange = false } = {}) {
+  if (shuttingDown || marketingStarting) return false;
+  if (marketingChild && marketingChild.exitCode === null && marketingChild.signalCode === null) {
+    return true;
+  }
+
+  const configSig = getMinisiteConfigSignature(MARKETING_DIR);
+  if (
+    marketingFailedConfigSig &&
+    marketingFailedConfigSig === configSig &&
+    Date.now() < marketingRetryAfter
+  ) {
+    return false;
+  }
+
+  marketingStarting = true;
+  try {
+    const prevPort = marketingPort;
+    const allocated = await allocateFreePort(REQUESTED_MARKETING_PORT);
+    if (!allocated) {
+      console.error('[dev] Could not allocate a free port for marketing Vite dev server');
+      marketingFailedConfigSig = configSig;
+      marketingRetryAfter = Date.now() + 10000;
+      return false;
+    }
+
+    if (allocated !== REQUESTED_MARKETING_PORT) {
+      console.warn(
+        `[dev] Marketing port ${REQUESTED_MARKETING_PORT} is already in use; starting marketing Vite on internal port ${allocated}`,
+      );
+    }
+    marketingPort = allocated;
+
+    const localViteBin = path.join(MARKETING_DIR, 'node_modules', '.bin', 'vite');
+    const child = fs.existsSync(localViteBin)
+      ? spawnChild(
+          'marketing',
+          localViteBin,
+          ['--host', '127.0.0.1', '--port', String(marketingPort), '--strictPort'],
+          {},
+          MARKETING_DIR,
+        )
+      : spawnChild('marketing', 'pnpm', [
+          '--dir',
+          MARKETING_DIR,
+          'exec',
+          'vite',
+          '--host',
+          '127.0.0.1',
+          '--port',
+          String(marketingPort),
+          '--strictPort',
+        ]);
+
+    marketingChild = child;
+    child.once('exit', () => {
+      if (marketingChild === child) {
+        marketingChild = null;
+      }
+    });
+
+    const probe = await waitForViteReady('/', marketingPort, child);
+    if (shuttingDown) return false;
+
+    if (!probe.ok) {
+      console.error(`[dev] Marketing Vite failed readiness: ${probe.reason}`);
+      await killChildWithFallback(child, 1000);
+      if (marketingChild === child) {
+        marketingChild = null;
+      }
+      marketingFailedConfigSig = getMinisiteConfigSignature(MARKETING_DIR);
+      marketingRetryAfter = Date.now() + 10000;
+      return false;
+    }
+
+    marketingFailedConfigSig = '';
+    marketingRetryAfter = 0;
+
+    if (restartGatewayOnPortChange && prevPort !== marketingPort && gatewayChild) {
+      void restartGateway();
+    }
+    return true;
+  } finally {
+    marketingStarting = false;
+  }
 }
 
 function runScopedPnpmInstall(site) {
@@ -574,7 +608,7 @@ async function launchViteForSite(site, configSig, depSig, expectedGen = null) {
     const latestDepSig = getDepsSignature(pkg);
 
     // If startup failed rapidly, invalidate cached dep verification so missing deps trigger reinstall on retry
-    if (Date.now() - startedAt < 5000 && pkg && !areDeclaredDepsSatisfied(site.siteDir, pkg)) {
+    if (Date.now() - startedAt < 5000 && pkg && !areDeclaredDepsPresent(site.siteDir, pkg)) {
       installedDepSignatures.delete(site.key);
       clearPersistedDepSig(site.siteDir);
     }
@@ -591,7 +625,7 @@ async function launchViteForSite(site, configSig, depSig, expectedGen = null) {
     writeProxiesFile();
   });
 
-  const probe = await waitForViteReady(site, port, child);
+  const probe = await waitForViteReady(site.urlPath, port, child);
   const current = siteStates.get(site.key);
   if (current?.generation !== gen || current?.child !== child || current.stopping) return;
 
@@ -631,79 +665,99 @@ function enqueueSiteInstallAndLaunch(site, configSig, depSig) {
   });
   writeProxiesFile();
 
-  installQueue = installQueue.then(async () => {
-    if (shuttingDown) return;
+  installQueue = installQueue
+    .then(async () => {
+      if (shuttingDown) return;
 
-    const current = siteStates.get(site.key);
-    if (!current || current.generation !== gen || current.status !== 'installing') return;
+      const current = siteStates.get(site.key);
+      if (!current || current.generation !== gen || current.status !== 'installing') return;
 
-    const latestSite = resolveMinisite(SITES_DIR, site.client, site.design);
-    if (!latestSite || latestSite.type !== 'vite') {
-      siteStates.delete(site.key);
-      writeProxiesFile();
-      return;
-    }
-
-    const latestPkgInfo = readPackageJson(latestSite.siteDir);
-    if (!latestPkgInfo.valid) {
-      siteStates.set(site.key, {
-        generation: gen,
-        status: 'error',
-        siteDir: latestSite.siteDir,
-        configSig: getMinisiteConfigSignature(latestSite.siteDir),
-        depSig: '',
-        message: 'Invalid package.json',
-        retryAfter: Date.now() + 10000,
-      });
-      writeProxiesFile();
-      return;
-    }
-
-    const latestDepSig = getDepsSignature(latestPkgInfo.pkg);
-    const result = await runScopedPnpmInstall(latestSite);
-
-    if (shuttingDown) return;
-    if (siteStates.get(site.key)?.generation !== gen) return;
-
-    const verifyPkgInfo = readPackageJson(latestSite.siteDir);
-    const verifiedDepSig = verifyPkgInfo.valid ? getDepsSignature(verifyPkgInfo.pkg) : '';
-    const depsChangedMidInstall = verifyPkgInfo.valid && verifiedDepSig !== latestDepSig;
-    const depsOk =
-      result.ok &&
-      verifyPkgInfo.valid &&
-      !depsChangedMidInstall &&
-      areDeclaredDepsSatisfied(latestSite.siteDir, verifyPkgInfo.pkg);
-
-    if (!depsOk) {
-      installedDepSignatures.delete(site.key);
-      clearPersistedDepSig(latestSite.siteDir);
-      if (depsChangedMidInstall) {
+      const latestSite = resolveMinisite(SITES_DIR, site.client, site.design);
+      if (!latestSite || latestSite.type !== 'vite') {
         siteStates.delete(site.key);
         writeProxiesFile();
         return;
       }
-      siteStates.set(site.key, {
-        generation: gen,
-        status: 'error',
-        siteDir: latestSite.siteDir,
-        configSig: getMinisiteConfigSignature(latestSite.siteDir),
-        depSig: latestDepSig,
-        message: result.message || 'Dependency installation incomplete',
-        retryAfter: Date.now() + 10000,
-      });
-      writeProxiesFile();
-      return;
-    }
 
-    installedDepSignatures.set(site.key, verifiedDepSig);
-    writePersistedDepSig(latestSite.siteDir, verifiedDepSig);
-    await launchViteForSite(
-      latestSite,
-      getMinisiteConfigSignature(latestSite.siteDir),
-      verifiedDepSig,
-      gen,
-    );
-  });
+      const latestPkgInfo = readPackageJson(latestSite.siteDir);
+      if (!latestPkgInfo.valid) {
+        siteStates.set(site.key, {
+          generation: gen,
+          status: 'error',
+          siteDir: latestSite.siteDir,
+          configSig: getMinisiteConfigSignature(latestSite.siteDir),
+          depSig: '',
+          message: 'Invalid package.json',
+          retryAfter: Date.now() + 10000,
+        });
+        writeProxiesFile();
+        return;
+      }
+
+      const latestDepSig = getDepsSignature(latestPkgInfo.pkg);
+      const result = await runScopedPnpmInstall(latestSite);
+
+      if (shuttingDown) return;
+      if (siteStates.get(site.key)?.generation !== gen) return;
+
+      const verifyPkgInfo = readPackageJson(latestSite.siteDir);
+      const verifiedDepSig = verifyPkgInfo.valid ? getDepsSignature(verifyPkgInfo.pkg) : '';
+      const depsChangedMidInstall = verifyPkgInfo.valid && verifiedDepSig !== latestDepSig;
+      const depsOk =
+        result.ok &&
+        verifyPkgInfo.valid &&
+        !depsChangedMidInstall &&
+        areDeclaredDepsPresent(latestSite.siteDir, verifyPkgInfo.pkg);
+
+      if (!depsOk) {
+        installedDepSignatures.delete(site.key);
+        clearPersistedDepSig(latestSite.siteDir);
+        if (depsChangedMidInstall) {
+          siteStates.delete(site.key);
+          writeProxiesFile();
+          return;
+        }
+        siteStates.set(site.key, {
+          generation: gen,
+          status: 'error',
+          siteDir: latestSite.siteDir,
+          configSig: getMinisiteConfigSignature(latestSite.siteDir),
+          depSig: latestDepSig,
+          message: result.message || 'Dependency installation incomplete',
+          retryAfter: Date.now() + 10000,
+        });
+        writeProxiesFile();
+        return;
+      }
+
+      installedDepSignatures.set(site.key, verifiedDepSig);
+      writePersistedDepSig(latestSite.siteDir, verifiedDepSig);
+      await launchViteForSite(
+        latestSite,
+        getMinisiteConfigSignature(latestSite.siteDir),
+        verifiedDepSig,
+        gen,
+      );
+    })
+    .catch((err) => {
+      console.error(`[dev] Unexpected error in install queue for ${site.key}: ${err.message}`);
+      if (siteStates.get(site.key)?.generation === gen) {
+        siteStates.set(site.key, {
+          generation: gen,
+          status: 'error',
+          siteDir: site.siteDir,
+          configSig: getMinisiteConfigSignature(site.siteDir),
+          depSig,
+          message: `Unexpected install error: ${err.message}`,
+          retryAfter: Date.now() + 10000,
+        });
+        try {
+          writeProxiesFile();
+        } catch {
+          // ignore secondary write errors
+        }
+      }
+    });
 }
 
 function seedInstalledDepSignatures() {
@@ -720,17 +774,10 @@ function seedInstalledDepSignatures() {
       continue;
     }
 
+    // Only skip startup reconciliation when a prior verified install recorded the exact same manifest
     const persisted = readPersistedDepSig(full.siteDir);
-    if (persisted && persisted !== depSig) {
-      // Manifest changed since the last verified dev install — force reconciliation
-      continue;
-    }
-
-    if (areDeclaredDepsSatisfied(full.siteDir, pkg)) {
+    if (persisted && persisted === depSig && areDeclaredDepsPresent(full.siteDir, pkg)) {
       installedDepSignatures.set(full.key, depSig);
-      if (!persisted) {
-        writePersistedDepSig(full.siteDir, depSig);
-      }
     }
   }
 }
@@ -801,7 +848,7 @@ async function syncViteMinisites() {
       const needsInstall =
         hasDeclaredDeps(pkgInfo.pkg) &&
         (installedDepSignatures.get(key) !== depSig ||
-          !areDeclaredDepsSatisfied(full.siteDir, pkgInfo.pkg));
+          !areDeclaredDepsPresent(full.siteDir, pkgInfo.pkg));
 
       if (existing) {
         if (existing.status === 'installing' || existing.status === 'starting') {
@@ -849,7 +896,7 @@ function startGateway() {
   if (shuttingDown) return;
   const child = spawnChild('gateway', 'node', [path.join(ROOT_DIR, 'server', 'index.mjs')], {
     PORT: String(GATEWAY_PORT),
-    MARKETING_DEV_URL: `http://127.0.0.1:${MARKETING_PORT}`,
+    MARKETING_DEV_URL: `http://127.0.0.1:${marketingPort}`,
     DEV_SITE_PROXIES_FILE: PROXIES_FILE,
     WATCH_INTERVAL_MS: String(WATCH_INTERVAL_MS),
   });
@@ -894,7 +941,6 @@ async function restartGateway() {
   startGateway();
 
   if (hadPending) {
-    // Re-check immediately in case another save happened right as the replacement spawned
     watchServerFiles();
   }
 }
@@ -935,10 +981,12 @@ function watchServerFiles() {
   }
 }
 
+let watchTimer = null;
+
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  clearInterval(watchTimer);
+  if (watchTimer) clearInterval(watchTimer);
 
   const stops = [];
   if (gatewayChild) stops.push(killChildWithFallback(gatewayChild, 1500));
@@ -964,29 +1012,38 @@ async function shutdown() {
 process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
 
-if (HOST_SITES_DIR) {
-  console.log(`[dev] Syncing host sites from ${HOST_SITES_DIR} -> ${SITES_DIR} (isolating node_modules)`);
-  try {
-    syncHostSitesDir(HOST_SITES_DIR, SITES_DIR);
-  } catch (err) {
-    console.error(`[dev] Initial host sites sync error: ${err.message}`);
-  }
-}
-
-seedInstalledDepSignatures();
-writeProxiesFile();
-startMarketingVite();
-void syncViteMinisites();
-startGateway();
-
-const watchTimer = setInterval(() => {
+async function main() {
   if (HOST_SITES_DIR) {
+    console.log(
+      `[dev] Syncing host sites from ${HOST_SITES_DIR} -> ${SITES_DIR} (isolating node_modules)`,
+    );
     try {
       syncHostSitesDir(HOST_SITES_DIR, SITES_DIR);
     } catch (err) {
-      console.error(`[dev] Host sites sync error: ${err.message}`);
+      console.error(`[dev] Initial host sites sync error: ${err.message}`);
     }
   }
+
+  seedInstalledDepSignatures();
+  writeProxiesFile();
   void syncViteMinisites();
-  watchServerFiles();
-}, WATCH_INTERVAL_MS);
+
+  await ensureMarketingVite();
+  if (shuttingDown) return;
+  startGateway();
+
+  watchTimer = setInterval(() => {
+    if (HOST_SITES_DIR) {
+      try {
+        syncHostSitesDir(HOST_SITES_DIR, SITES_DIR);
+      } catch (err) {
+        console.error(`[dev] Host sites sync error: ${err.message}`);
+      }
+    }
+    void ensureMarketingVite({ restartGatewayOnPortChange: true });
+    void syncViteMinisites();
+    watchServerFiles();
+  }, WATCH_INTERVAL_MS);
+}
+
+void main();
