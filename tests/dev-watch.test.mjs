@@ -336,6 +336,43 @@ test('production mode disables dev endpoints and static live-reload injection', 
     const staticRes = await fetchText(`http://127.0.0.1:${prodPort}/client1/design2/`);
     assert.equal(staticRes.status, 200);
     assert.equal(staticRes.text.includes('/__noslop_events'), false);
+
+    // Mentor My Steps showcase: design1 (from mentor2) & design2 (from mentor)
+    const m1Redirect = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1`);
+    assert.equal(m1Redirect.status, 302);
+    assert.equal(m1Redirect.headers.get('location'), '/mentormysteps/design1/');
+
+    const m1Index = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/`);
+    assert.equal(m1Index.status, 200);
+    assert.match(m1Index.text, /Mentor My Steps/i);
+    const m1Donate = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/donate.html`);
+    assert.equal(m1Donate.status, 200);
+    const m1Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/assets/images/logo-color.svg`);
+    assert.equal(m1Logo.status, 200);
+
+    const m2Index = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/`);
+    assert.equal(m2Index.status, 200);
+    assert.match(m2Index.text, /Mentor My Steps/i);
+    const m2Programs = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/programs.html`);
+    assert.equal(m2Programs.status, 200);
+    const m2Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/assets/logo.svg`);
+    assert.equal(m2Logo.status, 200);
+
+    // Internal metadata, server files, and review notes must never be served publicly
+    for (const blocked of [
+      '/mentormysteps/design1/server.mjs',
+      '/mentormysteps/design1/site.json',
+      '/mentormysteps/design1/README.md',
+      '/mentormysteps/design2/server.mjs',
+      '/mentormysteps/design2/site.json',
+      '/mentormysteps/design2/review/owner-brief.md',
+    ]) {
+      const blockedRes = await fetchText(`http://127.0.0.1:${prodPort}${blocked}`);
+      assert.equal(blockedRes.status, 404, `${blocked} should be 404`);
+    }
+
+    assert.equal(fs.existsSync(path.join(SITES_DIR, 'mentormysteps', 'design1', 'archive')), false);
+    assert.equal(fs.existsSync(path.join(SITES_DIR, 'mentormysteps', 'design2', 'archive')), false);
   } finally {
     await stopProcess(child);
   }

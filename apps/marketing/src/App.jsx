@@ -77,6 +77,9 @@ function useSitesCatalog() {
 }
 
 function HomePage({ catalog }) {
+  const featuredClient =
+    catalog.clients.find((c) => c.slug === 'mentormysteps') || catalog.clients[0];
+
   return (
     <>
       <p className="eyebrow">noslop.design — Independent Design & Prototyping Studio</p>
@@ -88,9 +91,11 @@ function HomePage({ catalog }) {
       </p>
 
       <div className="cta-row">
-        <Link className="btn btn-primary" to="/client1">
-          Open Client 1 Portal →
-        </Link>
+        {featuredClient && (
+          <Link className="btn btn-primary" to={featuredClient.urlPath}>
+            Open {featuredClient.name} Portal →
+          </Link>
+        )}
         <Link className="btn btn-secondary" to="/about">
           How the Studio Works
         </Link>
@@ -157,12 +162,14 @@ function HomePage({ catalog }) {
               <td>Main marketing web app (client-side route)</td>
               <td><Link className="card-link" to="/about">Open /about</Link></td>
             </tr>
-            <tr>
-              <td><span className="path-code">/client1</span></td>
-              <td>Level 1</td>
-              <td>Main marketing web app (client hub page)</td>
-              <td><Link className="card-link" to="/client1">Open /client1</Link></td>
-            </tr>
+            {catalog.clients.map((client) => (
+              <tr key={`portal-${client.slug}`}>
+                <td><span className="path-code">{client.urlPath}</span></td>
+                <td>Level 1</td>
+                <td>Main marketing web app ({client.name} hub page)</td>
+                <td><Link className="card-link" to={client.urlPath}>Open {client.urlPath}</Link></td>
+              </tr>
+            ))}
             {catalog.sites.map((site) => (
               <tr key={site.key}>
                 <td><span className="path-code">{site.urlPath}</span></td>
@@ -327,7 +334,11 @@ export default function App() {
             Home
           </NavLink>
           <NavLink to="/about">About</NavLink>
-          <NavLink to="/client1">Client 1</NavLink>
+          {catalog.clients.map((client) => (
+            <NavLink key={client.slug} to={client.urlPath}>
+              {client.name}
+            </NavLink>
+          ))}
         </nav>
 
         <span className="route-pill">SPA route: {location.pathname}</span>

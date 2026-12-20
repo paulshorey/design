@@ -497,20 +497,44 @@ function sendNotFound(res, pathname, parentLink = '/') {
   res.end(html);
 }
 
-function getSafeFilePath(rootDir, relativePath) {
+const BLOCKED_MINISITE_TOP_LEVEL = new Set([
+  'server.mjs',
+  'server.js',
+  'site.json',
+  'package.json',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'readme.md',
+  '.gitignore',
+  'review',
+]);
+
+function getSafeFilePath(rootDir, relativePath, { blockInternalFiles = false } = {}) {
   const normalizedRoot = path.resolve(rootDir);
   const cleaned = relativePath.replace(/^\/+/, '');
-  if (IS_DEV) {
-    const segments = cleaned.split('/').filter(Boolean);
-    if (
-      segments.some((seg) => {
-        const lower = seg.toLowerCase();
-        return lower === '.env' || lower.startsWith('.env.');
-      })
-    ) {
+  const segments = cleaned.split('/').filter(Boolean);
+
+  if (
+    segments.some((seg) => {
+      const lower = seg.toLowerCase();
+      return (
+        lower === '.env' ||
+        lower.startsWith('.env.') ||
+        lower === '.git' ||
+        lower === 'node_modules'
+      );
+    })
+  ) {
+    return null;
+  }
+
+  if (blockInternalFiles && segments.length > 0) {
+    const first = segments[0].toLowerCase();
+    if (BLOCKED_MINISITE_TOP_LEVEL.has(first) || first.startsWith('vite.config.')) {
       return null;
     }
   }
+
   const candidate = path.resolve(normalizedRoot, cleaned);
   if (candidate !== normalizedRoot && !candidate.startsWith(normalizedRoot + path.sep)) {
     return null;
@@ -518,8 +542,8 @@ function getSafeFilePath(rootDir, relativePath) {
   return candidate;
 }
 
-function findStaticFile(rootDir, relativePath) {
-  const candidate = getSafeFilePath(rootDir, relativePath);
+function findStaticFile(rootDir, relativePath, options = {}) {
+  const candidate = getSafeFilePath(rootDir, relativePath, options);
   if (!candidate) return null;
 
   try {
@@ -613,9 +637,9 @@ function serveFromDirectory(
   res,
   rootDir,
   relPath,
-  { spaFallback, routeLabel, pathname, parentLink, liveReloadSiteKey = '' },
+  { spaFallback, routeLabel, pathname, parentLink, liveReloadSiteKey = '', blockInternalFiles = false },
 ) {
-  const found = findStaticFile(rootDir, relPath);
+  const found = findStaticFile(rootDir, relPath, { blockInternalFiles });
   if (found) {
     streamFile(
       req,
@@ -778,6 +802,7 @@ function handleRequest(req, res) {
         pathname,
         parentLink: `/${client}`,
         liveReloadSiteKey: site.type === 'static' ? site.key : '',
+        blockInternalFiles: true,
       });
       return;
     }
