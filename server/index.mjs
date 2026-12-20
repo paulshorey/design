@@ -510,19 +510,24 @@ const BLOCKED_MINISITE_TOP_LEVEL = new Set([
 ]);
 
 function getSafeFilePath(rootDir, relativePath, { blockInternalFiles = false } = {}) {
+  if (typeof relativePath !== 'string' || relativePath.includes('\0')) {
+    return null;
+  }
+
   const normalizedRoot = path.resolve(rootDir);
   const cleaned = relativePath.replace(/^\/+/, '');
-  const segments = cleaned.split('/').filter(Boolean);
+  const candidate = path.resolve(normalizedRoot, cleaned);
+  if (candidate !== normalizedRoot && !candidate.startsWith(normalizedRoot + path.sep)) {
+    return null;
+  }
+
+  const relFromRoot = path.relative(normalizedRoot, candidate);
+  const segments = relFromRoot ? relFromRoot.split(path.sep).filter(Boolean) : [];
 
   if (
     segments.some((seg) => {
       const lower = seg.toLowerCase();
-      return (
-        lower === '.env' ||
-        lower.startsWith('.env.') ||
-        lower === '.git' ||
-        lower === 'node_modules'
-      );
+      return (lower.startsWith('.') && lower !== '.well-known') || lower === 'node_modules';
     })
   ) {
     return null;
@@ -535,10 +540,6 @@ function getSafeFilePath(rootDir, relativePath, { blockInternalFiles = false } =
     }
   }
 
-  const candidate = path.resolve(normalizedRoot, cleaned);
-  if (candidate !== normalizedRoot && !candidate.startsWith(normalizedRoot + path.sep)) {
-    return null;
-  }
   return candidate;
 }
 

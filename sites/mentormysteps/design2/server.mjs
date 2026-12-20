@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 
@@ -12,6 +13,8 @@ const BLOCKED_TOP_LEVEL = new Set([
   'server.js',
   'site.json',
   'package.json',
+  'package-lock.json',
+  'pnpm-lock.yaml',
   'readme.md',
   '.gitignore',
   'review',
@@ -37,19 +40,30 @@ const MIME_TYPES = {
 };
 
 function resolveSafeFile(rawPathname) {
-  const cleaned = rawPathname.replace(/^\/+/, '');
-  const segments = cleaned.split('/').filter(Boolean);
-  if (segments.length > 0) {
-    const first = segments[0].toLowerCase();
-    if (BLOCKED_TOP_LEVEL.has(first)) return null;
-    if (segments.some((s) => s === '.env' || s.toLowerCase().startsWith('.env.') || s === '.git')) {
-      return null;
-    }
+  if (typeof rawPathname !== 'string' || rawPathname.includes('\0')) {
+    return null;
   }
-
+  const cleaned = rawPathname.replace(/^\/+/, '');
   const candidate = path.resolve(ROOT_DIR, cleaned);
   if (candidate !== ROOT_DIR && !candidate.startsWith(ROOT_DIR + path.sep)) {
     return null;
+  }
+
+  const relFromRoot = path.relative(ROOT_DIR, candidate);
+  const segments = relFromRoot ? relFromRoot.split(path.sep).filter(Boolean) : [];
+  if (
+    segments.some((seg) => {
+      const lower = seg.toLowerCase();
+      return (lower.startsWith('.') && lower !== '.well-known') || lower === 'node_modules';
+    })
+  ) {
+    return null;
+  }
+  if (segments.length > 0) {
+    const first = segments[0].toLowerCase();
+    if (BLOCKED_TOP_LEVEL.has(first) || first.startsWith('vite.config.')) {
+      return null;
+    }
   }
 
   try {
@@ -101,7 +115,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  fs.createReadStream(found.filePath).pipe(res);
+  pipeline(fs.createReadStream(found.filePath), res, () => {});
 });
 
 server.listen(PORT, HOST, () => {
