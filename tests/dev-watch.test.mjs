@@ -47,6 +47,16 @@ async function fetchJson(url) {
   return { status: res.status, json };
 }
 
+function fetchRawStatus(port, rawPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ hostname: '127.0.0.1', port, path: rawPath }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+  });
+}
+
 function connectSse(url) {
   const events = [];
   const parsed = new URL(url);
@@ -336,8 +346,121 @@ test('production mode disables dev endpoints and static live-reload injection', 
     const staticRes = await fetchText(`http://127.0.0.1:${prodPort}/client1/design2/`);
     assert.equal(staticRes.status, 200);
     assert.equal(staticRes.text.includes('/__noslop_events'), false);
+
+    // Mentor My Steps showcase: design1 (from mentor2) & design2 (from mentor)
+    const m1Redirect = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1`);
+    assert.equal(m1Redirect.status, 302);
+    assert.equal(m1Redirect.headers.get('location'), '/mentormysteps/design1/');
+
+    const m1Index = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/`);
+    assert.equal(m1Index.status, 200);
+    assert.match(m1Index.text, /Mentor My Steps/i);
+    const m1Donate = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/donate.html`);
+    assert.equal(m1Donate.status, 200);
+    const m1Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/assets/images/logo-color.svg`);
+    assert.equal(m1Logo.status, 200);
+
+    const m2Index = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/`);
+    assert.equal(m2Index.status, 200);
+    assert.match(m2Index.text, /Mentor My Steps/i);
+    const m2Programs = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/programs.html`);
+    assert.equal(m2Programs.status, 200);
+    const m2Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/assets/logo.svg`);
+    assert.equal(m2Logo.status, 200);
+
+    // Verify /api/sites exposes the Mentor My Steps client & both designs
+    const apiSites = await fetchJson(`http://127.0.0.1:${prodPort}/api/sites`);
+    assert.equal(apiSites.status, 200);
+    const mmsClient = apiSites.json.clients.find((c) => c.slug === 'mentormysteps');
+    assert.ok(mmsClient, 'mentormysteps client should appear in /api/sites');
+    assert.equal(mmsClient.name, 'Mentor My Steps');
+    assert.equal(mmsClient.urlPath, '/mentormysteps');
+    assert.deepEqual(
+      mmsClient.designs.map((d) => d.design),
+      ['design1', 'design2'],
+    );
+
+    // Internal metadata, server files, dotfiles, and review notes must never be served publicly,
+    // including encoded path-traversal and case variants.
+    for (const blocked of [
+      '/mentormysteps/design1/server.mjs',
+      '/mentormysteps/design1/site.json',
+      '/mentormysteps/design1/SITE.JSON',
+      '/mentormysteps/design1/README.md',
+      '/mentormysteps/design1/%2e/server.mjs',
+      '/mentormysteps/design1/assets%2F..%2Fserver.mjs',
+      '/mentormysteps/design1/x/..%2Fsite.json',
+      '/mentormysteps/design2/server.mjs',
+      '/mentormysteps/design2/site.json',
+      '/mentormysteps/design2/.gitignore',
+      '/mentormysteps/design2/review/owner-brief.md',
+      '/mentormysteps/design2/Review/owner-brief.md',
+      '/mentormysteps/design2/assets%2F..%2Freview%2Fowner-brief.md',
+      '/mentormysteps/design2/assets/..%2Freview/owner-brief.md',
+    ]) {
+      const blockedRes = await fetchText(`http://127.0.0.1:${prodPort}${blocked}`);
+      assert.equal(blockedRes.status, 404, `${blocked} should be 404`);
+    }
+
+    // Raw-wire HTTP requests (no client URL normalization, equivalent to curl --path-as-is)
+    for (const rawBlocked of [
+      '/mentormysteps/design1/assets/../server.mjs',
+      '/mentormysteps/design1/%2e/server.mjs',
+      '/mentormysteps/design1/assets%2F..%2Fserver.mjs',
+      '/mentormysteps/design2/assets/../review/owner-brief.md',
+      '/mentormysteps/design2/assets%2F..%2Freview%2Fowner-brief.md',
+    ]) {
+      assert.equal(await fetchRawStatus(prodPort, rawBlocked), 404, `raw ${rawBlocked} should be 404`);
+    }
+
+    assert.equal(fs.existsSync(path.join(SITES_DIR, 'mentormysteps', 'design1', 'archive')), false);
+    assert.equal(fs.existsSync(path.join(SITES_DIR, 'mentormysteps', 'design2', 'archive')), false);
   } finally {
     await stopProcess(child);
+  }
+});
+
+test('standalone mentormysteps server.mjs serves static pages and blocks internal files including traversal variants', async () => {
+  for (const [design, port] of [
+    ['design1', 3471],
+    ['design2', 3472],
+  ]) {
+    const serverPath = path.join(SITES_DIR, 'mentormysteps', design, 'server.mjs');
+    const child = spawn('node', [serverPath], {
+      cwd: path.dirname(serverPath),
+      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
+      stdio: 'pipe',
+    });
+
+    try {
+      await waitFor(
+        async () => {
+          const res = await fetchText(`http://127.0.0.1:${port}/`);
+          return res.status === 200 && /Mentor My Steps/i.test(res.text);
+        },
+        { label: `standalone ${design} server startup` },
+      );
+
+      for (const blocked of [
+        '/server.mjs',
+        '/site.json',
+        '/SITE.JSON',
+        '/README.md',
+        '/%2e/server.mjs',
+        '/assets/../server.mjs',
+        '/assets%2F..%2Fserver.mjs',
+        '/x/..%2Fsite.json',
+        '/.gitignore',
+        '/.ENV',
+        '/.GIT/config',
+        '/review/owner-brief.md',
+        '/assets%2F..%2Freview%2Fowner-brief.md',
+      ]) {
+        assert.equal(await fetchRawStatus(port, blocked), 404, `standalone ${design} ${blocked} should be 404`);
+      }
+    } finally {
+      await stopProcess(child);
+    }
   }
 });
 
@@ -452,6 +575,17 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     assert.equal(envRes.status, 404);
     const upperEnvRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.ENV`);
     assert.equal(upperEnvRes.status, 404);
+
+    // Internal files are also blocked in dev mode, including encoded traversal bypasses
+    for (const blocked of [
+      '/mentormysteps/design1/server.mjs',
+      '/mentormysteps/design1/assets%2F..%2Fserver.mjs',
+      '/mentormysteps/design2/review/owner-brief.md',
+      '/mentormysteps/design2/assets%2F..%2Freview%2Fowner-brief.md',
+    ]) {
+      const devBlockedRes = await fetchText(`http://127.0.0.1:${gatewayPort}${blocked}`);
+      assert.equal(devBlockedRes.status, 404, `dev ${blocked} should be 404`);
+    }
 
     const wellKnownRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.well-known/security.txt`);
     assert.equal(wellKnownRes.status, 200);
