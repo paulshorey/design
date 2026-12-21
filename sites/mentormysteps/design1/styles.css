@@ -5,6 +5,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: only light;
   --navy-deep: #07132b;
   --navy: #0b1c3d;
   --navy-mid: #162d5a;
@@ -44,8 +45,11 @@
 }
 
 html {
+  color-scheme: only light;
   scroll-behavior: smooth;
   font-size: 16px;
+  background-color: var(--white);
+  color: var(--ink);
 }
 
 body {
@@ -239,8 +243,7 @@ p:last-child {
   position: sticky;
   top: 0;
   z-index: 100;
-  background-color: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(8px);
+  background-color: var(--white);
   border-bottom: 1px solid var(--border);
   box-shadow: 0 2px 16px rgba(11, 28, 61, 0.04);
 }
@@ -715,6 +718,7 @@ p:last-child {
    ========================================================================== */
 .section {
   padding: 92px 0;
+  background-color: var(--white);
 }
 
 section[id],
@@ -1544,6 +1548,17 @@ article[id] {
   color: var(--ink);
   background: var(--white);
   transition: border-color var(--transition);
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.field select option {
+  background-color: var(--white);
+  color: var(--ink);
 }
 
 .field input:focus,
