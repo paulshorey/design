@@ -40,6 +40,12 @@ One Node.js gateway (`server/index.mjs`) serves the entire domain on a single ex
 | **Next.js static export** (`output: 'export'`) | Yes (static serving; `scripts/build-all.mjs` builds it in production if `package.json` has a `build` script; manual build in dev) | Set `output: 'export'`, `basePath: '/<client>/<design>'`, `trailingSlash: true` in `next.config.*`. Set `"type": "spa"`, `"root": "out"`, `"spaFallback": false` in `site.json`. | **No port needed.** Gateway serves static `out/` on `PORT=3000`. |
 | **Next.js SSR / custom Node.js backend** | Gateway proxy exists; process supervision not yet automated | Set `basePath: '/<client>/<design>'` (for Next.js) and `"type": "proxy"`, `"target": "http://127.0.0.1:<port>"` (or Railway private URL `http://<service>.railway.internal:<port>`) in `site.json`. | Must listen on a dedicated **internal port** (never `3000`) or run as a **separate Railway service** on Railway's private network. |
 
+5. **Default to light mode only (unless dual theme is requested):**
+   - Always build client showcases for **light mode by default** unless the user explicitly asks to support both light and dark modes.
+   - Lock light-only sites against browser auto-darkening (Chrome Auto Dark Theme, Safari Adaptive Dark Mode, Dark Reader, etc.):
+     - Add `<meta name="color-scheme" content="only light">` and `<meta name="darkreader-lock">` inside `<head>` on every HTML page.
+     - Set `color-scheme: only light;` on `:root` and `html`, and declare explicit light `background-color` and `color` on `html`, `body`, and light headers/sections so dark-mode browsers never invert white surfaces behind dark logos or text.
+
 ## Local Development & Testing
 
 - **Docker live watch (no host Node/pnpm needed):**
