@@ -155,7 +155,10 @@ function AboutPage() {
           target="_blank"
           rel="noopener noreferrer"
         >
-          paulshorey.com ↗
+          paulshorey.com{' '}
+          <span className="inline-arrow" aria-hidden="true">
+            ↗
+          </span>
         </a>{' '}
         for more information and to contact the designer.
       </p>
@@ -193,7 +196,10 @@ function ClientShowcasePage({ catalog }) {
         <p className="not-found-code">404</p>
         <h1 className="not-found-title">Not found.</h1>
         <Link className="back-link" to="/">
-          ← Collection
+          <span className="back-arrow" aria-hidden="true">
+            ←
+          </span>{' '}
+          Collection
         </Link>
       </section>
     );
@@ -202,7 +208,10 @@ function ClientShowcasePage({ catalog }) {
   return (
     <section className="stage stage--top">
       <Link className="back-link" to="/">
-        ← Collection
+        <span className="back-arrow" aria-hidden="true">
+          ←
+        </span>{' '}
+        Collection
       </Link>
 
       <h1 className="exhibition-title">{client.name}</h1>
