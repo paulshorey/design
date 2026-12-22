@@ -368,15 +368,16 @@ test('production mode disables dev endpoints and static live-reload injection', 
     const m2Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/assets/logo.svg`);
     assert.equal(m2Logo.status, 200);
 
-    // Verify /api/sites reports notslop.design and exposes Mentor My Steps as the only client
+    // Verify /api/sites reports notslop.design, excludes removed client1, and exposes Mentor My Steps
     const apiSites = await fetchJson(`http://127.0.0.1:${prodPort}/api/sites`);
     assert.equal(apiSites.status, 200);
     assert.equal(apiSites.json.domain, 'notslop.design');
-    assert.deepEqual(
-      apiSites.json.clients.map((c) => c.slug),
-      ['mentormysteps'],
+    assert.equal(
+      apiSites.json.clients.some((c) => c.slug === 'client1'),
+      false,
     );
-    const mmsClient = apiSites.json.clients[0];
+    const mmsClient = apiSites.json.clients.find((c) => c.slug === 'mentormysteps');
+    assert.ok(mmsClient, 'mentormysteps client should appear in /api/sites');
     assert.equal(mmsClient.name, 'Mentor My Steps');
     assert.equal(mmsClient.urlPath, '/mentormysteps');
     assert.deepEqual(

@@ -168,7 +168,7 @@ function ClientShowcasePage({ catalog }) {
   const client = catalog.clients.find((c) => c.slug === clientSlug);
 
   useDocumentTitle(
-    catalog.loading
+    catalog.loading || catalog.error
       ? 'notslop.design'
       : client
         ? `${client.name} — notslop.design`
@@ -177,6 +177,14 @@ function ClientShowcasePage({ catalog }) {
 
   if (catalog.loading) {
     return <section className="stage stage--top" aria-busy="true" />;
+  }
+
+  if (catalog.error) {
+    return (
+      <section className="stage">
+        <p className="quiet-note">Unable to load collection.</p>
+      </section>
+    );
   }
 
   if (!client) {

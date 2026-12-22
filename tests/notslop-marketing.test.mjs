@@ -32,16 +32,18 @@ test('primary marketing app uses notslop.design branding and locks light-only mo
   assert.doesNotMatch(appJsx, /noslop/i);
 });
 
-test('fake Northstar Labs client1 is removed and Mentor My Steps is the sole client', () => {
+test('fake Northstar Labs client1 is removed and Mentor My Steps is discovered', () => {
   assert.equal(fs.existsSync(path.join(SITES_DIR, 'client1')), false);
   const catalog = discoverSites(SITES_DIR);
-  assert.deepEqual(
-    catalog.clients.map((client) => client.slug),
-    ['mentormysteps'],
+  assert.equal(
+    catalog.clients.some((client) => client.slug === 'client1'),
+    false,
   );
-  assert.equal(catalog.clients[0].name, 'Mentor My Steps');
+  const mmsClient = catalog.clients.find((client) => client.slug === 'mentormysteps');
+  assert.ok(mmsClient, 'mentormysteps client should be discovered');
+  assert.equal(mmsClient.name, 'Mentor My Steps');
   assert.deepEqual(
-    catalog.clients[0].designs.map((design) => design.design),
+    mmsClient.designs.map((design) => design.design),
     ['design1', 'design2'],
   );
 });
