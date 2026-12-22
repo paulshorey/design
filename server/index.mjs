@@ -335,14 +335,14 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
   <meta name="darkreader-lock" />
   <title>${escapeHtml(heading)} — notslop.design dev</title>
   <style>
-    :root, html { color-scheme: only light; background: #ffffff; color: #141413; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; background: #ffffff; color: #141413; display: grid; place-items: center; min-height: 100vh; padding: 32px; }
-    main { max-width: 520px; border-top: 1px solid ${isError ? '#9b2c2c' : '#e6e5e2'}; padding-top: 24px; }
-    .code { font-size: 11px; letter-spacing: 0.14em; color: ${isError ? '#9b2c2c' : '#666562'}; text-transform: uppercase; }
-    h1 { font-family: Georgia, serif; font-weight: 300; font-size: 1.75rem; margin: 12px 0 14px; letter-spacing: -0.02em; }
-    p { line-height: 1.65; color: #666562; font-size: 0.95rem; }
-    code { background: #f6f6f4; padding: 2px 6px; font-size: 0.88em; color: #141413; }
-    a { color: #141413; text-decoration: none; border-bottom: 1px solid #141413; padding-bottom: 2px; }
+    :root, html { color-scheme: only light; background: #ffffff; color: #111111; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; background: #ffffff; color: #111111; display: grid; place-items: center; min-height: 100vh; padding: 32px; -webkit-font-smoothing: antialiased; }
+    main { width: 100%; max-width: 540px; border-top: 3px solid ${isError ? '#b91c1c' : '#111111'}; padding-top: 24px; }
+    .code { font-size: 0.9rem; font-weight: 800; letter-spacing: 0.06em; color: ${isError ? '#b91c1c' : '#111111'}; text-transform: uppercase; }
+    h1 { font-weight: 800; font-size: 2rem; line-height: 1.08; margin: 12px 0 16px; letter-spacing: -0.035em; }
+    p { line-height: 1.55; color: #2b2b29; font-size: 1.05rem; font-weight: 500; }
+    code { background: #f2f2ef; padding: 2px 6px; font-size: 0.9em; color: #111111; font-weight: 600; }
+    a { color: #111111; font-weight: 700; text-decoration: none; border-bottom: 2.5px solid #111111; padding-bottom: 3px; }
   </style>
 </head>
 <body>
@@ -367,10 +367,10 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
       const codeEl = document.getElementById('dev-status-code');
       const headingEl = document.getElementById('dev-status-heading');
       const detailEl = document.getElementById('dev-status-detail');
-      if (mainEl) mainEl.style.borderTopColor = isErr ? '#9b2c2c' : '#e6e5e2';
+      if (mainEl) mainEl.style.borderTopColor = isErr ? '#b91c1c' : '#111111';
       if (codeEl) {
         codeEl.textContent = 'DEV / ' + st;
-        codeEl.style.color = isErr ? '#9b2c2c' : '#666562';
+        codeEl.style.color = isErr ? '#b91c1c' : '#111111';
       }
       if (headingEl) {
         headingEl.textContent =
@@ -471,15 +471,14 @@ function sendNotFound(res, pathname, parentLink = '/') {
   <meta name="darkreader-lock" />
   <title>404 — notslop.design</title>
   <style>
-    :root, html { color-scheme: only light; background: #ffffff; color: #141413; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; background: #ffffff; color: #141413; display: grid; place-items: center; min-height: 100vh; padding: 32px; -webkit-font-smoothing: antialiased; }
-    main { width: 100%; max-width: 440px; border-top: 1px solid #e6e5e2; padding-top: 24px; }
-    .code { font-size: 11px; letter-spacing: 0.14em; color: #666562; text-transform: uppercase; }
-    h1 { font-family: 'Iowan Old Style', Georgia, serif; font-weight: 300; font-size: 2rem; margin: 14px 0 12px; letter-spacing: -0.02em; }
-    p { line-height: 1.65; color: #666562; font-size: 0.92rem; margin: 0; }
-    .links { margin-top: 28px; display: flex; gap: 24px; font-size: 0.85rem; }
-    a { color: #141413; text-decoration: none; border-bottom: 1px solid #d4d3cf; padding-bottom: 2px; transition: border-color 160ms ease; }
-    a:hover { border-color: #141413; }
+    :root, html { color-scheme: only light; background: #ffffff; color: #111111; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; background: #ffffff; color: #111111; display: grid; place-items: center; min-height: 100vh; padding: 32px; -webkit-font-smoothing: antialiased; }
+    main { width: 100%; max-width: 480px; border-top: 3px solid #111111; padding-top: 24px; }
+    .code { font-size: 0.95rem; font-weight: 800; letter-spacing: 0.06em; color: #111111; text-transform: uppercase; }
+    h1 { font-weight: 800; font-size: 2.75rem; line-height: 1.02; margin: 12px 0 14px; letter-spacing: -0.04em; }
+    p { line-height: 1.55; color: #2b2b29; font-size: 1.0625rem; font-weight: 500; margin: 0; }
+    .links { margin-top: 28px; display: flex; gap: 28px; font-size: 1rem; font-weight: 700; }
+    a { color: #111111; text-decoration: none; border-bottom: 2.5px solid #111111; padding-bottom: 3px; }
   </style>
 </head>
 <body>
