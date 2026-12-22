@@ -337,15 +337,15 @@ test('production mode disables dev endpoints and static live-reload injection', 
     }, { label: 'production gateway startup' });
 
     // Independent of whether apps/marketing/dist is built, dev endpoints must never return SSE or dev JSON
-    const eventsRes = await fetchText(`http://127.0.0.1:${prodPort}/__noslop_events`);
+    const eventsRes = await fetchText(`http://127.0.0.1:${prodPort}/__notslop_events`);
     assert.equal(eventsRes.headers.get('content-type')?.includes('text/event-stream'), false);
 
-    const statusRes = await fetchText(`http://127.0.0.1:${prodPort}/__noslop_dev_status`);
+    const statusRes = await fetchText(`http://127.0.0.1:${prodPort}/__notslop_dev_status`);
     assert.equal(statusRes.headers.get('content-type')?.includes('application/json'), false);
 
-    const staticRes = await fetchText(`http://127.0.0.1:${prodPort}/client1/design2/`);
+    const staticRes = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/`);
     assert.equal(staticRes.status, 200);
-    assert.equal(staticRes.text.includes('/__noslop_events'), false);
+    assert.equal(staticRes.text.includes('/__notslop_events'), false);
 
     // Mentor My Steps showcase: design1 (from mentor2) & design2 (from mentor)
     const m1Redirect = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1`);
@@ -368,11 +368,15 @@ test('production mode disables dev endpoints and static live-reload injection', 
     const m2Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/assets/logo.svg`);
     assert.equal(m2Logo.status, 200);
 
-    // Verify /api/sites exposes the Mentor My Steps client & both designs
+    // Verify /api/sites reports notslop.design and exposes Mentor My Steps as the only client
     const apiSites = await fetchJson(`http://127.0.0.1:${prodPort}/api/sites`);
     assert.equal(apiSites.status, 200);
-    const mmsClient = apiSites.json.clients.find((c) => c.slug === 'mentormysteps');
-    assert.ok(mmsClient, 'mentormysteps client should appear in /api/sites');
+    assert.equal(apiSites.json.domain, 'notslop.design');
+    assert.deepEqual(
+      apiSites.json.clients.map((c) => c.slug),
+      ['mentormysteps'],
+    );
+    const mmsClient = apiSites.json.clients[0];
     assert.equal(mmsClient.name, 'Mentor My Steps');
     assert.equal(mmsClient.urlPath, '/mentormysteps');
     assert.deepEqual(
@@ -472,6 +476,21 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
   // Unique fixtures owned solely by this test run so existing developer sites/ files are never touched
   const tempClientDir = fs.mkdtempSync(path.join(SITES_DIR, 'devtest_'));
   const clientSlug = path.basename(tempClientDir);
+  const preexistingViteKey = `${clientSlug}/baselinevite`;
+  const preexistingViteDir = path.join(tempClientDir, 'baselinevite');
+  fs.mkdirSync(preexistingViteDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(preexistingViteDir, 'site.json'),
+    JSON.stringify({ type: 'vite', title: 'Baseline Vite' }),
+  );
+  fs.writeFileSync(
+    path.join(preexistingViteDir, 'vite.config.js'),
+    `export default { base: '/${preexistingViteKey}/' };\n`,
+  );
+  fs.writeFileSync(
+    path.join(preexistingViteDir, 'index.html'),
+    '<!doctype html><html><body><h1>Baseline Vite OK</h1></body></html>',
+  );
   const tempServerFile = path.join(
     SERVER_DIR,
     `__dev_restart_${process.pid}_${crypto.randomBytes(4).toString('hex')}.mjs`,
@@ -513,32 +532,32 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
   let wsSocket = null;
 
   try {
-    // 1. Wait for gateway, marketing Vite, and existing client1/design1 to be ready
+    // 1. Wait for gateway, marketing Vite, and pre-existing baseline Vite minisite to be ready
     await waitFor(async () => {
-      const { status, json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return status === 200 && json.devSites?.['client1/design1']?.status === 'ready';
-    }, { timeoutMs: 20000, label: 'dev gateway + client1/design1 ready' });
+      const { status, json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
+      return status === 200 && json.devSites?.[preexistingViteKey]?.status === 'ready';
+    }, { timeoutMs: 20000, label: `dev gateway + ${preexistingViteKey} ready` });
 
     const baselineHome = await fetchText(`http://127.0.0.1:${gatewayPort}/`);
     assert.equal(baselineHome.status, 200);
     assert.match(baselineHome.text, /\/@vite\/client/);
     assert.equal(baselineHome.text.includes('UNRELATED_MARKETING_SERVICE'), false);
 
-    const initialDevStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`)).json;
+    const initialDevStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`)).json;
     assert.equal(initialDevStatus.marketingDev?.status, 'ready');
     assert.notEqual(initialDevStatus.marketingDevUrl, `http://127.0.0.1:${marketingPort}`);
 
-    const baselineDesign1 = await fetchText(`http://127.0.0.1:${gatewayPort}/client1/design1/`);
-    assert.equal(baselineDesign1.status, 200);
-    assert.match(baselineDesign1.text, /client1\/design1\/@vite\/client/);
+    const baselineViteRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${preexistingViteKey}/`);
+    assert.equal(baselineViteRes.status, 200);
+    assert.equal(baselineViteRes.text.includes(`/${preexistingViteKey}/@vite/client`), true);
 
-    const baselineDesign2 = await fetchText(`http://127.0.0.1:${gatewayPort}/client1/design2/`);
-    assert.equal(baselineDesign2.status, 200);
-    assert.match(baselineDesign2.text, /\/__noslop_events/);
-    assert.equal(baselineDesign2.text.includes(initialDevStatus.bootId), true);
+    const baselineStatic = await fetchText(`http://127.0.0.1:${gatewayPort}/mentormysteps/design1/`);
+    assert.equal(baselineStatic.status, 200);
+    assert.match(baselineStatic.text, /\/__notslop_events/);
+    assert.equal(baselineStatic.text.includes(initialDevStatus.bootId), true);
 
     // Connect SSE stream
-    sse = connectSse(`http://127.0.0.1:${gatewayPort}/__noslop_events`);
+    sse = connectSse(`http://127.0.0.1:${gatewayPort}/__notslop_events`);
     await sse.connected;
 
     // 2. Static minisite with root: "dist", spaFallback: true, .well-known allowed, .env blocked
@@ -564,12 +583,12 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     const staticRootRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/`);
     assert.equal(staticRootRes.status, 200);
     assert.match(staticRootRes.text, /Static Dist v1/);
-    assert.match(staticRootRes.text, /\/__noslop_events/);
+    assert.match(staticRootRes.text, /\/__notslop_events/);
 
     const staticSpaRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/nested/page`);
     assert.equal(staticSpaRes.status, 200);
     assert.match(staticSpaRes.text, /Static Dist v1/);
-    assert.match(staticSpaRes.text, /\/__noslop_events/);
+    assert.match(staticSpaRes.text, /\/__notslop_events/);
 
     const envRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.env`);
     assert.equal(envRes.status, 404);
@@ -604,7 +623,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
       { label: 'SSE static-changed for static root: dist edit' },
     );
     assert.equal(
-      sse.events.slice(beforeEditLen).some((e) => e.type === 'static-changed' && e.siteKey === 'client1/design2'),
+      sse.events.slice(beforeEditLen).some((e) => e.type === 'static-changed' && e.siteKey === 'mentormysteps/design1'),
       false,
     );
 
@@ -612,7 +631,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     const viteKey = `${clientSlug}/vitedemo`;
     const viteDemoDir = path.join(tempClientDir, 'vitedemo');
     fs.mkdirSync(path.join(viteDemoDir, 'node_modules', 'vite'), { recursive: true });
-    // Plant an incompatible stale version (0.0.1 vs ^6) without .noslop-dep-sig so pnpm reconciles it
+    // Plant an incompatible stale version (0.0.1 vs ^6) without .notslop-dep-sig so pnpm reconciles it
     fs.writeFileSync(
       path.join(viteDemoDir, 'node_modules', 'vite', 'package.json'),
       JSON.stringify({ name: 'vite', version: '0.0.1' }),
@@ -621,7 +640,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     fs.writeFileSync(
       path.join(viteDemoDir, 'package.json'),
       JSON.stringify({
-        name: `@noslop/${clientSlug}-vitedemo`,
+        name: `@notslop/${clientSlug}-vitedemo`,
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
@@ -640,7 +659,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     );
 
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return json.devSites?.[viteKey]?.status === 'ready';
     }, { timeoutMs: 30000, label: `${viteKey} ready` });
 
@@ -648,9 +667,9 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
       fs.readFileSync(path.join(viteDemoDir, 'node_modules', 'vite', 'package.json'), 'utf8'),
     );
     assert.equal(installedVitePkg.version.startsWith('6.'), true);
-    assert.equal(fs.existsSync(path.join(viteDemoDir, 'node_modules', '.noslop-dep-sig')), true);
+    assert.equal(fs.existsSync(path.join(viteDemoDir, 'node_modules', '.notslop-dep-sig')), true);
 
-    const viteStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`)).json;
+    const viteStatus = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`)).json;
     assert.notEqual(viteStatus.devSites[viteKey].port, occupiedMinisitePort);
 
     const viteRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${viteKey}/`);
@@ -669,7 +688,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     fs.writeFileSync(
       path.join(viteDemoDir, 'package.json'),
       JSON.stringify({
-        name: `@noslop/${clientSlug}-vitedemo`,
+        name: `@notslop/${clientSlug}-vitedemo`,
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
@@ -678,7 +697,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     );
     await waitFor(
       async () => {
-        const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+        const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
         return (
           json.devSites?.[viteKey]?.status === 'ready' &&
           !fs.existsSync(path.join(viteDemoDir, 'node_modules', 'vite'))
@@ -709,7 +728,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
       { label: `SSE static-changed emitted on static -> Vite switch for ${modeFlipKey}` },
     );
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return json.devSites?.[modeFlipKey]?.status === 'ready';
     }, { timeoutMs: 15000, label: `${modeFlipKey} ready as Vite` });
 
@@ -724,22 +743,22 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     );
 
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return json.devSites?.[noIndexKey]?.status === 'error';
     }, { timeoutMs: 12000, label: `${noIndexKey} fails readiness on 404` });
 
     const statusPageRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${noIndexKey}/`);
     assert.equal(statusPageRes.status, 503);
     assert.match(statusPageRes.text, /DEV \/ error/);
-    // Verify 503 status page reconciles against /__noslop_dev_status on load/reconnect
-    assert.match(statusPageRes.text, /\/__noslop_dev_status/);
+    // Verify 503 status page reconciles against /__notslop_dev_status on load/reconnect
+    assert.match(statusPageRes.text, /\/__notslop_dev_status/);
 
     fs.writeFileSync(
       path.join(noIndexDir, 'index.html'),
       '<!doctype html><html><body><h1>Added Index OK</h1></body></html>',
     );
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return json.devSites?.[noIndexKey]?.status === 'ready';
     }, { timeoutMs: 12000, label: `${noIndexKey} recovers after adding index.html` });
 
@@ -751,12 +770,12 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     fs.rmSync(path.join(noIndexDir, 'vite.config.js'), { force: true });
     fs.rmSync(path.join(noIndexDir, 'site.json'), { force: true });
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return !json.devSites?.[noIndexKey];
     }, { timeoutMs: 10000, label: `${noIndexKey} removed from devSites after switching to static` });
     const nowStaticRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${noIndexKey}/`);
     assert.equal(nowStaticRes.status, 200);
-    assert.match(nowStaticRes.text, /\/__noslop_events/);
+    assert.match(nowStaticRes.text, /\/__notslop_events/);
 
     // 5. Dependency install failure with partial node_modules -> fix package.json -> recovery
     const depFailKey = `${clientSlug}/depfail`;
@@ -766,11 +785,11 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     fs.writeFileSync(
       path.join(depFailDir, 'package.json'),
       JSON.stringify({
-        name: `@noslop/${clientSlug}-depfail`,
+        name: `@notslop/${clientSlug}-depfail`,
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
-        devDependencies: { 'nonexistent-noslop-pkg-404-xyz': '99.99.99' },
+        devDependencies: { 'nonexistent-notslop-pkg-404-xyz': '99.99.99' },
       }),
     );
     fs.writeFileSync(
@@ -783,14 +802,14 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     );
 
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return json.devSites?.[depFailKey]?.status === 'error';
     }, { timeoutMs: 25000, label: `${depFailKey} error status` });
 
     fs.writeFileSync(
       path.join(depFailDir, 'package.json'),
       JSON.stringify({
-        name: `@noslop/${clientSlug}-depfail`,
+        name: `@notslop/${clientSlug}-depfail`,
         private: true,
         type: 'module',
         scripts: { dev: 'vite' },
@@ -799,7 +818,7 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     );
 
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return json.devSites?.[depFailKey]?.status === 'ready';
     }, { timeoutMs: 30000, label: `${depFailKey} recovery to ready` });
 
@@ -808,20 +827,25 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     assert.match(depRecoveredRes.text, /Dep Recovery OK/);
 
     // 6. Gateway restart while an upgraded WebSocket HMR connection and SSE client are open
-    const bootBefore = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`)).json.bootId;
+    const bootBefore = (await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`)).json.bootId;
     wsSocket = await openRawWebSocket(gatewayPort, '/');
     fs.writeFileSync(tempServerFile, '// trigger gateway restart\n');
 
     await waitFor(async () => {
-      const { status, json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
+      const { status, json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
       return status === 200 && json.bootId && json.bootId !== bootBefore;
     }, { timeoutMs: 10000, label: 'gateway restart with active WebSocket' });
 
     // 7. Removing unique temp client dir stops dynamic Vite servers and restores 404
     fs.rmSync(tempClientDir, { recursive: true, force: true });
     await waitFor(async () => {
-      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__noslop_dev_status`);
-      return !json.devSites?.[viteKey] && !json.devSites?.[noIndexKey] && !json.devSites?.[depFailKey];
+      const { json } = await fetchJson(`http://127.0.0.1:${gatewayPort}/__notslop_dev_status`);
+      return (
+        !json.devSites?.[preexistingViteKey] &&
+        !json.devSites?.[viteKey] &&
+        !json.devSites?.[noIndexKey] &&
+        !json.devSites?.[depFailKey]
+      );
     }, { timeoutMs: 10000, label: 'removed minisites pruned from dev status' });
 
     const goneRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${viteKey}/`);

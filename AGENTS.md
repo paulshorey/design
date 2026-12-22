@@ -1,4 +1,4 @@
-# AGENTS.md — noslop.design
+# AGENTS.md — notslop.design
 
 Operational guide for engineers and AI agents working in `paulshorey/design`.
 
@@ -15,7 +15,7 @@ One Node.js gateway (`server/index.mjs`) serves the entire domain on a single ex
 ## Adding a New Client Showcase (`sites/<client>/<design>/`)
 
 1. **Choose URL slugs:** `sites/<client>/<design>/` maps to:
-   - Client hub page: `/<client>` (avoid reserved top-level slugs: `about`, `api`, `assets`, `healthz`, and `__noslop_*`)
+   - Client hub page: `/<client>` (avoid reserved top-level slugs: `about`, `api`, `assets`, `healthz`, and `__notslop_*`)
    - Minisite URL: `/<client>/<design>/`
 2. **Copy cleanly — never commit junk or private archives:**
    - Exclude `.git/` and `node_modules/`.
@@ -36,7 +36,7 @@ One Node.js gateway (`server/index.mjs`) serves the entire domain on a single ex
 | Minisite Type | Supported Today? | Config Required | Port Rule |
 | --- | --- | --- | --- |
 | **Static HTML/CSS/JS** (e.g. `mentormysteps/design1`) | Yes (zero build) | `"type": "static"`. Ensure HTML/CSS links are relative (`styles.css`, `assets/...`), not root-relative (`/styles.css`). Optional standalone `server.mjs` is NOT needed by the gateway, though safe to include for standalone local use. | **No port needed.** Gateway serves files directly on `PORT=3000`. |
-| **Vite SPA** (e.g. `client1/design1`) | Yes (auto-built & HMR) | `"type": "vite"`. Set `base: '/<client>/<design>/'` in `vite.config.js` (and router `basename="/<client>/<design>"`). `scripts/build-all.mjs` builds it into `dist/`. | **No hardcoded port.** `scripts/dev.mjs` allocates free loopback ports (`127.0.0.1:5174+`) automatically in dev; production serves static `dist/` from gateway `PORT=3000`. |
+| **Vite SPA** (e.g. `<client>/<design>`) | Yes (auto-built & HMR) | `"type": "vite"`. Set `base: '/<client>/<design>/'` in `vite.config.js` (and router `basename="/<client>/<design>"`). `scripts/build-all.mjs` builds it into `dist/`. | **No hardcoded port.** `scripts/dev.mjs` allocates free loopback ports (`127.0.0.1:5174+`) automatically in dev; production serves static `dist/` from gateway `PORT=3000`. |
 | **Next.js static export** (`output: 'export'`) | Yes (static serving; `scripts/build-all.mjs` builds it in production if `package.json` has a `build` script; manual build in dev) | Set `output: 'export'`, `basePath: '/<client>/<design>'`, `trailingSlash: true` in `next.config.*`. Set `"type": "spa"`, `"root": "out"`, `"spaFallback": false` in `site.json`. | **No port needed.** Gateway serves static `out/` on `PORT=3000`. |
 | **Next.js SSR / custom Node.js backend** | Gateway proxy exists; process supervision not yet automated | Set `basePath: '/<client>/<design>'` (for Next.js) and `"type": "proxy"`, `"target": "http://127.0.0.1:<port>"` (or Railway private URL `http://<service>.railway.internal:<port>`) in `site.json`. | Must listen on a dedicated **internal port** (never `3000`) or run as a **separate Railway service** on Railway's private network. |
 

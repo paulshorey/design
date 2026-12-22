@@ -2,18 +2,18 @@
 
 Project **Design** (`8804e6de-20bb-4127-a2fa-6357675a2677`) lives in
 **my workspace** (`c64d0999-e00c-4c52-bbd4-2614210e3758`) and hosts the
-`noslop.design` path-based multi-site gateway (`design` service,
+`notslop.design` path-based multi-site gateway (`design` service,
 `614794a0-243f-4fc4-b5a3-7e271128d165`).
 
-| Environment | Git branch | Generated Domain | Environment ID |
+| Environment | Git branch | Domains | Environment ID |
 | --- | --- | --- | --- |
-| dev | `main` | `design-dev-39b0e7b8.up.railway.app` | `1f410bba-8e4c-43d8-ae53-674a1668bc27` |
-| production | `prod` | `design-production-74ac44f4.up.railway.app` | `551eb98c-1d30-4dc6-9f69-5524d363b167` |
+| dev | `main` | `dev.notslop.design`, `design-dev-39b0e7b8.up.railway.app` | `1f410bba-8e4c-43d8-ae53-674a1668bc27` |
+| production | `prod` | `notslop.design`, `design-production-74ac44f4.up.railway.app` | `551eb98c-1d30-4dc6-9f69-5524d363b167` |
 
 The whole-project `.railway/railway.ts` definition owns the `design` service configuration.
 Project and environment ID guards prevent accidental applies to another project or environment.
-Railway-generated `*.up.railway.app` domains are managed outside IaC until custom domains
-(e.g. `dev.noslop.design` and `noslop.design`) are registered via `railway domain` and adopted here.
+Railway-generated `*.up.railway.app` domains and custom domains
+(`dev.notslop.design` and `notslop.design`) are managed outside IaC unless adopted here.
 
 ## Applied settings
 
