@@ -1,6 +1,6 @@
-# noslop.design
+# notslop.design
 
-Path-based multi-site platform for the **noslop.design** design agency. One server and one domain host the agency marketing app at level-0/1 paths and completely isolated client minisites at level-2 paths.
+Path-based multi-site platform for **notslop.design** (a design showcase by Paul Shorey). One server and one domain host the primary showcase app at level-0/1 paths and completely isolated client minisites at level-2 paths.
 
 ## Routing Architecture
 
@@ -8,11 +8,11 @@ A lightweight Node.js gateway (`server/index.mjs`) routes every request:
 
 | URL Pattern | Level | Routed To |
 | --- | --- | --- |
-| `/` | Level 0 | Main marketing web app (`apps/marketing`) |
-| `/about` | Level 1 | Main marketing web app (client-side SPA route) |
-| `/client1` | Level 1 | Main marketing web app (client portal hub) |
-| `/client1/design1/` (+ `/specs`, `/preorder`) | Level 2 | Standalone Vite + React SPA (`sites/client1/design1`) |
-| `/client1/design2/` (+ `/materials.html`) | Level 2 | Standalone static HTML/CSS/JS site (`sites/client1/design2`) |
+| `/` | Level 0 | Primary showcase app (`apps/marketing`) |
+| `/about` | Level 1 | Primary showcase app (client-side SPA route) |
+| `/mentormysteps` | Level 1 | Primary showcase app (client showcase page) |
+| `/mentormysteps/design1/` | Level 2 | Standalone static HTML/CSS site (`sites/mentormysteps/design1`) |
+| `/mentormysteps/design2/` | Level 2 | Standalone static HTML/CSS site (`sites/mentormysteps/design2`) |
 | `/api/sites` | Internal API | Auto-discovered JSON catalog of clients and minisites |
 | `/healthz` | Internal API | Health check for Docker and remote hosts (Railway, etc.) |
 
@@ -49,7 +49,7 @@ docker compose version
 
 ### 2. Build a New Image and Start the Production Container
 
-To build the multi-stage production image (`noslop-design:local`) and start the container on port `3000`:
+To build the multi-stage production image (`notslop-design:local`) and start the container on port `3000`:
 
 ```bash
 docker compose up --build
@@ -68,11 +68,11 @@ PORT=8080 docker compose up --build -d
 ```
 
 Open in your browser:
-- `http://localhost:3000/` — `noslop.design` home
-- `http://localhost:3000/about` — Agency about page
-- `http://localhost:3000/client1` — Client 1 portal page
-- `http://localhost:3000/client1/design1/` — Standalone Vite minisite (KRONOS-01)
-- `http://localhost:3000/client1/design2/` — Standalone static HTML/CSS minisite (VERDANT)
+- `http://localhost:3000/` — `notslop.design` home
+- `http://localhost:3000/about` — About page
+- `http://localhost:3000/mentormysteps` — Mentor My Steps showcase page
+- `http://localhost:3000/mentormysteps/design1/` — Mentor My Steps Concept 1
+- `http://localhost:3000/mentormysteps/design2/` — Mentor My Steps Concept 2
 
 ### 3. Inspect, Rebuild, and Stop the Container
 
@@ -106,8 +106,8 @@ docker compose -f compose.dev.yaml up --build
 
 What updates live automatically while `compose.dev.yaml` (or `pnpm dev`) is running:
 - **Marketing app edits** (`apps/marketing/src/*`) hot-reload at `http://localhost:3000/` via Vite HMR.
-- **Existing Vite minisite edits** (`sites/client1/design1/src/*`) hot-reload at `http://localhost:3000/client1/design1/` via Vite HMR.
-- **Static minisite edits** (`sites/client1/design2/*`, including static sites with custom `root` or `spaFallback`) automatically reload open browser tabs via dev-only Server-Sent Events (`/__noslop_events`).
+- **Existing Vite minisite edits** (`sites/<client>/<design>/src/*`) hot-reload at `http://localhost:3000/<client>/<design>/` via Vite HMR.
+- **Static minisite edits** (`sites/mentormysteps/design1/*`, including static sites with custom `root` or `spaFallback`) automatically reload open browser tabs via dev-only Server-Sent Events (`/__notslop_events`).
 - **Adding or removing a static minisite** (e.g. creating `sites/client2/concept1/index.html`) updates the open marketing portal (`/`, `/client2`) live and serves `http://localhost:3000/client2/concept1/` immediately.
 - **Adding or updating a Vite minisite** (e.g. creating `sites/client2/app1/` with `package.json` and `vite.config.js` using `base: '/client2/app1/'`, or changing its `package.json` dependencies) is detected automatically — `scripts/dev.mjs` installs its scoped dependencies, waits for Vite to accept connections, and wires its proxy route live without restarting Docker. In Docker dev mode, `./sites` is mounted read-only and mirrored into the container so Linux `node_modules` stay isolated from host `node_modules`.
 - **Gateway edits** (`server/*.mjs`) automatically restart the Node.js gateway process (including recovering after syntax errors) while keeping Vite dev servers running.
@@ -161,8 +161,8 @@ This repository is ready to deploy as a single containerized web service on **Ra
    - Railway injects the `PORT` environment variable automatically. `server/index.mjs` listens on `process.env.PORT || 3000` and `HOST=0.0.0.0`, so no extra port configuration is required.
 4. **Healthcheck**:
    - Configure Railway's healthcheck path to `/healthz` (returns HTTP `200` JSON `{ "ok": true, ... }`).
-5. **Custom domain (`noslop.design`)**:
-   - In Railway Service Settings → Networking → Custom Domains, add `noslop.design`.
+5. **Custom domain (`notslop.design`)**:
+   - In Railway Service Settings → Networking → Custom Domains, add `notslop.design`.
    - Point your DNS provider (e.g., Cloudflare DNS) to the CNAME target Railway provides. Railway provisions TLS automatically.
 6. **Ongoing updates**:
    - Every push to `main` (for example, adding `sites/client2/design1/`) triggers a fresh Docker build and zero-downtime deploy on Railway.

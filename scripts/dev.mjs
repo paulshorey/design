@@ -25,8 +25,8 @@ const WATCH_INTERVAL_MS = parsePositiveMs(process.env.WATCH_INTERVAL_MS, 500);
 const VITE_READY_TIMEOUT_MS = parsePositiveMs(process.env.VITE_READY_TIMEOUT_MS, 15000, 1000);
 const HOST_SITES_DIR = process.env.HOST_SITES_DIR ? path.resolve(process.env.HOST_SITES_DIR) : '';
 
-const PROXIES_FILE = path.join(os.tmpdir(), `noslop-dev-proxies-${process.pid}.json`);
-const DEP_SIG_MARKER = '.noslop-dep-sig';
+const PROXIES_FILE = path.join(os.tmpdir(), `notslop-dev-proxies-${process.pid}.json`);
+const DEP_SIG_MARKER = '.notslop-dep-sig';
 
 let shuttingDown = false;
 let marketingPort = null;

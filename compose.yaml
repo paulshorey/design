@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: noslop-design:local
+    image: notslop-design:local
     ports:
       - "${PORT:-3000}:3000"
     environment:

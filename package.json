@@ -1,9 +1,9 @@
 {
-  "name": "noslop-design",
+  "name": "notslop-design",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "noslop.design agency platform with path-based multi-site routing",
+  "description": "notslop.design showcase platform with path-based multi-site routing",
   "packageManager": "pnpm@10.28.1",
   "engines": {
     "node": ">=22.0.0"
@@ -16,7 +16,7 @@
     "railway:config:check": "tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext --moduleResolution nodenext .railway/railway.ts",
     "railway:config:plan": "railway config plan --file .railway/railway.ts",
     "railway:config:apply": "railway config apply --file .railway/railway.ts",
-    "docker:build": "docker build -t noslop-design .",
+    "docker:build": "docker build -t notslop-design .",
     "docker:up": "docker compose up --build",
     "docker:down": "docker compose down",
     "docker:dev": "docker compose -f compose.dev.yaml up --build",
