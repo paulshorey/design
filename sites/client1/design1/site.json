@@ -1,8 +1,0 @@
-{
-  "title": "KRONOS-01 — Modular Field Synthesizer",
-  "clientName": "Northstar Labs (Client 1)",
-  "description": "Standalone Vite + React SPA mockup with its own internal routing (/specs, /preorder) and interactive waveform visualizer.",
-  "type": "vite",
-  "status": "In Review",
-  "tags": ["Vite", "React SPA", "Interactive"]
-}

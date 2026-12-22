@@ -267,7 +267,7 @@ function buildStaticLiveReloadSnippet(siteKey) {
 (() => {
   if (typeof EventSource === 'undefined') return;
   const initialBootId = ${safeBootId};
-  const es = new EventSource('/__noslop_events');
+  const es = new EventSource('/__notslop_events');
   es.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
@@ -331,15 +331,22 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(heading)} — noslop.design dev</title>
+  <meta name="color-scheme" content="only light" />
+  <meta name="darkreader-lock" />
+  <title>${escapeHtml(heading)} — notslop.design dev</title>
   <style>
-    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: #f5f3ee; color: #111110; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
-    main { max-width: 560px; border-top: 2px solid ${isError ? '#d9381e' : '#111110'}; padding-top: 20px; }
-    .code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; letter-spacing: 0.12em; color: ${isError ? '#d9381e' : '#4a4945'}; text-transform: uppercase; }
-    h1 { font-size: 1.75rem; margin: 8px 0 12px; letter-spacing: -0.02em; }
-    p { line-height: 1.6; color: #4a4945; }
-    code { background: #e8e4dc; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
-    a { color: #111110; font-weight: 600; text-decoration: none; border-bottom: 1.5px solid #111110; padding-bottom: 2px; }
+    *, *::before, *::after { box-sizing: border-box; }
+    :root, html { color-scheme: only light; background: #ffffff; color: #111111; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; background: #ffffff; color: #111111; display: grid; place-items: center; min-height: 100vh; min-height: 100svh; padding: 32px; -webkit-font-smoothing: antialiased; }
+    main { width: 100%; max-width: 540px; min-width: 0; border-top: 2px solid ${isError ? '#b91c1c' : '#d4d4d0'}; padding-top: 24px; }
+    .code { font-size: 0.9rem; font-weight: 800; letter-spacing: 0.04em; color: ${isError ? '#b91c1c' : '#111111'}; text-transform: uppercase; }
+    h1 { font-weight: 800; font-size: clamp(1.6rem, 4.5vw, 2rem); line-height: 1.08; margin: 12px 0 16px; letter-spacing: -0.04em; overflow-wrap: break-word; }
+    p { line-height: 1.55; color: #2b2b29; font-size: 1.05rem; font-weight: 500; overflow-wrap: break-word; }
+    code { background: #f2f2ef; padding: 2px 6px; font-size: 0.9em; color: #111111; font-weight: 600; overflow-wrap: anywhere; }
+    a { color: #111111; font-weight: 800; letter-spacing: -0.03em; text-decoration: none; border-bottom: 2px solid #111111; padding-bottom: 3px; transition: opacity 160ms ease; }
+    a:focus-visible { outline: 2px solid #111111; outline-offset: 5px; }
+    @media (hover: hover) and (pointer: fine) { a:hover { opacity: 0.72; } }
+    @media (prefers-reduced-motion: reduce) { a { transition: none; } }
   </style>
 </head>
 <body>
@@ -364,10 +371,10 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
       const codeEl = document.getElementById('dev-status-code');
       const headingEl = document.getElementById('dev-status-heading');
       const detailEl = document.getElementById('dev-status-detail');
-      if (mainEl) mainEl.style.borderTopColor = isErr ? '#d9381e' : '#111110';
+      if (mainEl) mainEl.style.borderTopColor = isErr ? '#b91c1c' : '#d4d4d0';
       if (codeEl) {
         codeEl.textContent = 'DEV / ' + st;
-        codeEl.style.color = isErr ? '#d9381e' : '#4a4945';
+        codeEl.style.color = isErr ? '#b91c1c' : '#111111';
       }
       if (headingEl) {
         headingEl.textContent =
@@ -385,7 +392,7 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
     async function reconcile() {
       if (reloading) return;
       try {
-        const res = await fetch('/__noslop_dev_status', { cache: 'no-store' });
+        const res = await fetch('/__notslop_dev_status', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
         const entry =
@@ -419,7 +426,7 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
     const poll = setInterval(reconcile, 2000);
 
     if (typeof EventSource !== 'undefined') {
-      const es = new EventSource('/__noslop_events');
+      const es = new EventSource('/__notslop_events');
       es.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
@@ -447,7 +454,7 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
     'content-length': buf.length,
     'cache-control': 'no-store',
     'retry-after': '2',
-    'x-noslop-route': `dev-status:${site.key}:${status}`,
+    'x-notslop-route': `dev-status:${site.key}:${status}`,
   });
   if (req.method === 'HEAD') {
     res.end();
@@ -464,27 +471,32 @@ function sendNotFound(res, pathname, parentLink = '/') {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>404 — noslop.design</title>
+  <meta name="color-scheme" content="only light" />
+  <meta name="darkreader-lock" />
+  <title>404 — notslop.design</title>
   <style>
-    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: #f5f3ee; color: #111110; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
-    main { max-width: 520px; border-top: 2px solid #111110; padding-top: 20px; }
-    .code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; letter-spacing: 0.12em; color: #d9381e; text-transform: uppercase; }
-    h1 { font-size: 2rem; margin: 8px 0 12px; letter-spacing: -0.03em; }
-    p { line-height: 1.6; color: #4a4945; }
-    code { background: #e8e4dc; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
-    .links { margin-top: 24px; display: flex; gap: 16px; }
-    a { color: #111110; font-weight: 600; text-decoration: none; border-bottom: 1.5px solid #111110; padding-bottom: 2px; }
-    a:hover { color: #d9381e; border-color: #d9381e; }
+    *, *::before, *::after { box-sizing: border-box; }
+    :root, html { color-scheme: only light; background: #ffffff; color: #111111; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; background: #ffffff; color: #111111; display: grid; place-items: center; min-height: 100vh; min-height: 100svh; padding: 32px; -webkit-font-smoothing: antialiased; }
+    main { width: 100%; max-width: 480px; min-width: 0; border-top: 2px solid #d4d4d0; padding-top: 24px; }
+    .code { font-size: 0.95rem; font-weight: 800; letter-spacing: 0.04em; color: #111111; text-transform: uppercase; }
+    h1 { font-weight: 800; font-size: clamp(1.85rem, 5.5vw, 2.5rem); line-height: 1.04; margin: 12px 0 14px; letter-spacing: -0.04em; overflow-wrap: break-word; }
+    p { line-height: 1.55; color: #2b2b29; font-size: 1.0625rem; font-weight: 500; margin: 0; overflow-wrap: anywhere; }
+    .links { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 16px 28px; font-size: 1.05rem; }
+    a { color: #111111; font-weight: 800; letter-spacing: -0.03em; text-decoration: none; border-bottom: 2px solid #111111; padding-bottom: 3px; transition: opacity 160ms ease; }
+    a:focus-visible { outline: 2px solid #111111; outline-offset: 5px; }
+    @media (hover: hover) and (pointer: fine) { a:hover { opacity: 0.72; } }
+    @media (prefers-reduced-motion: reduce) { a { transition: none; } }
   </style>
 </head>
 <body>
   <main>
-    <div class="code">404 / Not Found</div>
-    <h1>No site or asset at this path.</h1>
-    <p>Requested <code>${escapedPath}</code>. Level-2 paths map directly to standalone minisites in <code>sites/&lt;client&gt;/&lt;design&gt;/</code>.</p>
+    <div class="code">404</div>
+    <h1>Not found.</h1>
+    <p>${escapedPath}</p>
     <div class="links">
-      ${safeParent !== '/' ? `<a href="${safeParent}">Back to ${escapeHtml(safeParent)}</a>` : ''}
-      <a href="/">noslop.design Home</a>
+      ${safeParent !== '/' ? `<a href="${safeParent}">Back</a>` : ''}
+      <a href="/">notslop.design</a>
     </div>
   </main>
 </body>
@@ -585,7 +597,7 @@ function streamFile(req, res, filePath, stat, routeLabel, liveReloadSiteKey = ''
       'content-type': contentType,
       'content-length': buf.length,
       'cache-control': 'no-store',
-      'x-noslop-route': routeLabel,
+      'x-notslop-route': routeLabel,
     });
     if (req.method === 'HEAD') {
       res.end();
@@ -606,7 +618,7 @@ function streamFile(req, res, filePath, stat, routeLabel, liveReloadSiteKey = ''
       : isImmutableAsset
         ? 'public, max-age=31536000, immutable'
         : 'no-cache',
-    'x-noslop-route': routeLabel,
+    'x-notslop-route': routeLabel,
   });
 
   if (req.method === 'HEAD') {
@@ -676,7 +688,7 @@ function serveFromDirectory(
 }
 
 function decodePathname(rawUrl) {
-  const url = new URL(rawUrl || '/', 'http://noslop.local');
+  const url = new URL(rawUrl || '/', 'http://notslop.local');
   const pathname = decodeURIComponent(url.pathname);
   return { pathname, search: url.search };
 }
@@ -693,7 +705,7 @@ function handleRequest(req, res) {
 
   const { pathname, search } = parsed;
 
-  if (IS_DEV && pathname === '/__noslop_events') {
+  if (IS_DEV && pathname === '/__notslop_events') {
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
@@ -707,7 +719,7 @@ function handleRequest(req, res) {
     return;
   }
 
-  if (IS_DEV && pathname === '/__noslop_dev_status') {
+  if (IS_DEV && pathname === '/__notslop_dev_status') {
     const registry = getDevProxyRegistry();
     sendJson(res, 200, {
       mode: 'development',
@@ -747,7 +759,7 @@ function handleRequest(req, res) {
       }
     }
     sendJson(res, 200, {
-      domain: 'noslop.design',
+      domain: 'notslop.design',
       mode: IS_DEV ? 'development' : 'production',
       ...catalog,
     });
@@ -846,7 +858,7 @@ function handleRequest(req, res) {
     return;
   }
 
-  // Level-0 ("/") and Level-1 ("/about", "/client1", etc.) -> Main marketing web app
+  // Level-0 ("/") and Level-1 ("/about", "/<client>", etc.) -> Main marketing web app
   if (IS_DEV) {
     if (marketingReadyUrl) {
       proxyHttpRequest(req, res, marketingReadyUrl);
@@ -970,7 +982,7 @@ server.listen(PORT, HOST, () => {
   const mode = IS_DEV
     ? 'DEV (live Vite HMR + auto-watching static & new minisites)'
     : 'PRODUCTION (built dist + static)';
-  console.log(`\n  noslop.design gateway running in ${mode}`);
+  console.log(`\n  notslop.design gateway running in ${mode}`);
   console.log(`  Local URL:  http://localhost:${PORT}`);
   console.log(`  Marketing:  /  |  /about  |  /<client>`);
   for (const site of catalog.sites) {
