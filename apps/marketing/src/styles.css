@@ -11,7 +11,7 @@
   --wall: #ffffff;
   --ink: #111111;
   --ink-secondary: #2b2b29;
-  --rule: #111111;
+  --rule: #d4d4d0;
   --sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
   --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -47,7 +47,7 @@ a {
 }
 
 a:focus-visible {
-  outline: 2.5px solid var(--ink);
+  outline: 2px solid var(--ink);
   outline-offset: 5px;
 }
 
@@ -55,7 +55,7 @@ a:focus-visible {
   min-height: 100svh;
   display: flex;
   flex-direction: column;
-  max-width: 1160px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 0 clamp(20px, 5vw, 64px);
 }
@@ -93,21 +93,24 @@ a:focus-visible {
 
 .site-nav a {
   text-decoration: none;
-  font-size: clamp(0.95rem, 1.3vw, 1.0625rem);
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: clamp(1.05rem, 1.5vw, 1.2rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
   color: var(--ink-secondary);
-  padding-bottom: 4px;
-  border-bottom: 2.5px solid transparent;
-  transition: color 160ms ease, border-color 160ms ease;
+  padding-bottom: 5px;
+  border-bottom: 2px solid transparent;
+  transition: color 160ms ease, border-color 160ms ease, opacity 160ms ease;
 }
 
-.site-nav a:hover,
+.site-nav a:hover {
+  color: var(--ink);
+  opacity: 0.72;
+}
+
 .site-nav a.active {
   color: var(--ink);
-}
-
-.site-nav a.active {
+  opacity: 1;
   border-bottom-color: var(--ink);
 }
 
@@ -150,19 +153,19 @@ a:focus-visible {
   list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 2.5px solid var(--rule);
+  border-top: 2px solid var(--rule);
 }
 
 .collection-item {
-  border-bottom: 2.5px solid var(--rule);
+  border-bottom: 2px solid var(--rule);
 }
 
 .collection-row {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 16px 24px;
-  padding: clamp(32px, 5vw, 56px) 0;
+  padding: clamp(30px, 4.5vw, 48px) 0;
   text-decoration: none;
   transition: opacity 200ms ease;
 }
@@ -170,7 +173,7 @@ a:focus-visible {
 .index-num {
   font-size: clamp(1rem, 1.4vw, 1.125rem);
   font-weight: 800;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
@@ -178,9 +181,9 @@ a:focus-visible {
 .collection-name {
   font-family: var(--sans);
   font-weight: 800;
-  font-size: clamp(1.75rem, 7.5vw, 5.25rem);
-  line-height: 0.98;
-  letter-spacing: -0.045em;
+  font-size: clamp(1.75rem, 4.8vw, 3.35rem);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
   overflow-wrap: break-word;
   color: var(--ink);
   transition: transform 240ms var(--ease-snappy);
@@ -191,15 +194,15 @@ a:focus-visible {
   align-items: baseline;
   gap: 10px;
   font-size: clamp(1rem, 1.4vw, 1.125rem);
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-weight: 800;
+  letter-spacing: -0.03em;
   color: var(--ink);
   white-space: nowrap;
 }
 
 .collection-arrow {
   display: inline-block;
-  font-size: 1.2em;
+  font-size: 1.15em;
   transition: transform 240ms var(--ease-snappy);
 }
 
@@ -210,11 +213,11 @@ a:focus-visible {
   align-items: baseline;
   gap: 8px;
   text-decoration: none;
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: clamp(1rem, 1.35vw, 1.125rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
   color: var(--ink);
-  margin-bottom: clamp(24px, 4vw, 40px);
+  margin-bottom: clamp(24px, 4vw, 36px);
   align-self: flex-start;
   padding-bottom: 3px;
   border-bottom: 2px solid transparent;
@@ -231,12 +234,12 @@ a:focus-visible {
 }
 
 .exhibition-title {
-  margin: 0 0 clamp(44px, 7vh, 76px);
+  margin: 0 0 clamp(40px, 6.5vh, 68px);
   font-family: var(--sans);
   font-weight: 800;
-  font-size: clamp(2rem, 7.5vw, 5.25rem);
-  line-height: 0.98;
-  letter-spacing: -0.045em;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
   overflow-wrap: break-word;
   color: var(--ink);
 }
@@ -244,32 +247,37 @@ a:focus-visible {
 .studies-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
-  gap: clamp(44px, 6vw, 72px);
+  gap: clamp(40px, 6vw, 72px);
 }
 
 .study {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 32px;
-  padding-top: 28px;
-  border-top: 3px solid var(--rule);
+  gap: 28px;
+  padding-top: 24px;
+  border-top: 2px solid var(--rule);
   text-decoration: none;
+  transition: border-color 180ms ease;
+}
+
+.study:hover {
+  border-top-color: var(--ink);
 }
 
 .study-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .study-title {
   margin: 0;
   font-family: var(--sans);
   font-weight: 800;
-  font-size: clamp(1.55rem, 2.5vw, 2.15rem);
-  line-height: 1.12;
-  letter-spacing: -0.03em;
+  font-size: clamp(1.375rem, 2.2vw, 1.75rem);
+  line-height: 1.16;
+  letter-spacing: -0.035em;
   color: var(--ink);
 }
 
@@ -277,7 +285,7 @@ a:focus-visible {
   margin: 0;
   font-size: clamp(1.0625rem, 1.3vw, 1.125rem);
   font-weight: 500;
-  line-height: 1.55;
+  line-height: 1.58;
   color: var(--ink-secondary);
   max-width: 42ch;
 }
@@ -288,11 +296,11 @@ a:focus-visible {
   gap: 8px;
   align-self: flex-start;
   font-size: 1.0625rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-weight: 800;
+  letter-spacing: -0.03em;
   color: var(--ink);
-  padding-bottom: 4px;
-  border-bottom: 2.5px solid var(--ink);
+  padding-bottom: 3px;
+  border-bottom: 2px solid var(--ink);
   transition: opacity 160ms ease;
 }
 
@@ -311,32 +319,33 @@ a:focus-visible {
   margin: 0;
   font-family: var(--sans);
   font-weight: 800;
-  font-size: clamp(2rem, 6.2vw, 4.75rem);
-  line-height: 1.04;
+  font-size: clamp(1.85rem, 4.6vw, 3.25rem);
+  line-height: 1.08;
   letter-spacing: -0.04em;
-  max-width: 17ch;
+  max-width: 19ch;
   overflow-wrap: break-word;
   text-wrap: balance;
   color: var(--ink);
 }
 
 .about-note {
-  margin: clamp(28px, 4vw, 40px) 0 0;
-  font-size: clamp(1.125rem, 1.8vw, 1.4375rem);
+  margin: clamp(24px, 3.5vw, 36px) 0 0;
+  font-size: clamp(1.125rem, 1.6vw, 1.3rem);
   font-weight: 500;
   line-height: 1.55;
   color: var(--ink-secondary);
-  max-width: 46ch;
+  max-width: 48ch;
   text-wrap: pretty;
 }
 
 .inline-link {
   display: inline;
   white-space: nowrap;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: -0.03em;
   color: var(--ink);
   text-decoration: none;
-  border-bottom: 2.5px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
   padding-bottom: 2px;
   transition: opacity 160ms ease;
 }
@@ -363,17 +372,17 @@ a:focus-visible {
   margin: 0 0 12px;
   font-size: 1rem;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--ink);
 }
 
 .not-found-title {
-  margin: 0 0 32px;
+  margin: 0 0 28px;
   font-family: var(--sans);
   font-weight: 800;
-  font-size: clamp(2.125rem, 6.4vw, 4.5rem);
-  line-height: 1;
+  font-size: clamp(2rem, 4.8vw, 3.25rem);
+  line-height: 1.04;
   letter-spacing: -0.04em;
   overflow-wrap: break-word;
 }
@@ -388,9 +397,9 @@ a:focus-visible {
   justify-content: space-between;
   align-items: baseline;
   gap: 12px 16px;
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: clamp(1.05rem, 1.4vw, 1.15rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
   color: var(--ink);
 }
 
@@ -457,6 +466,7 @@ a:focus-visible {
   .collection-arrow,
   .back-link,
   .back-arrow,
+  .study,
   .study-action,
   .study-arrow,
   .inline-link,
