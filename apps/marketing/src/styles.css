@@ -81,10 +81,6 @@ a:focus-visible {
   transition: opacity 160ms ease;
 }
 
-.wordmark:hover {
-  opacity: 0.72;
-}
-
 .site-nav {
   display: flex;
   align-items: baseline;
@@ -98,19 +94,13 @@ a:focus-visible {
   letter-spacing: -0.03em;
   line-height: 1;
   color: var(--ink-secondary);
-  padding-bottom: 5px;
+  padding: 4px 0 5px;
   border-bottom: 2px solid transparent;
   transition: color 160ms ease, border-color 160ms ease, opacity 160ms ease;
 }
 
-.site-nav a:hover {
-  color: var(--ink);
-  opacity: 0.72;
-}
-
 .site-nav a.active {
   color: var(--ink);
-  opacity: 1;
   border-bottom-color: var(--ink);
 }
 
@@ -229,10 +219,6 @@ a:focus-visible {
   transition: transform 220ms var(--ease-snappy);
 }
 
-.back-link:hover {
-  border-bottom-color: var(--ink);
-}
-
 .exhibition-title {
   margin: 0 0 clamp(40px, 6.5vh, 68px);
   font-family: var(--sans);
@@ -259,10 +245,6 @@ a:focus-visible {
   border-top: 2px solid var(--rule);
   text-decoration: none;
   transition: border-color 180ms ease;
-}
-
-.study:hover {
-  border-top-color: var(--ink);
 }
 
 .study-body {
@@ -302,10 +284,6 @@ a:focus-visible {
   padding-bottom: 3px;
   border-bottom: 2px solid var(--ink);
   transition: opacity 160ms ease;
-}
-
-.study:hover .study-action {
-  opacity: 0.72;
 }
 
 .study-arrow {
@@ -348,10 +326,6 @@ a:focus-visible {
   border-bottom: 2px solid var(--ink);
   padding-bottom: 2px;
   transition: opacity 160ms ease;
-}
-
-.inline-link:hover {
-  opacity: 0.72;
 }
 
 .inline-arrow {
@@ -410,13 +384,18 @@ a:focus-visible {
   transition: border-color 160ms ease;
 }
 
-.site-footer a:hover {
-  border-bottom-color: var(--ink);
-}
-
-/* Fine-pointer hover motion & sibling dimming */
+/* Fine-pointer hover states, motion & sibling dimming */
 
 @media (hover: hover) and (pointer: fine) {
+  .wordmark:hover {
+    opacity: 0.72;
+  }
+
+  .site-nav a:not(.active):hover {
+    color: var(--ink);
+    opacity: 0.72;
+  }
+
   .collection-list:hover .collection-row:not(:hover) {
     opacity: 0.36;
   }
@@ -429,16 +408,36 @@ a:focus-visible {
     transform: translateX(6px);
   }
 
+  .back-link:hover {
+    border-bottom-color: var(--ink);
+  }
+
   .back-link:hover .back-arrow {
     transform: translateX(-4px);
+  }
+
+  .study:hover {
+    border-top-color: var(--ink);
+  }
+
+  .study:hover .study-action {
+    opacity: 0.72;
   }
 
   .study:hover .study-arrow {
     transform: translate(4px, -4px);
   }
 
+  .inline-link:hover {
+    opacity: 0.72;
+  }
+
   .inline-link:hover .inline-arrow {
     transform: translate(3px, -3px);
+  }
+
+  .site-footer a:hover {
+    border-bottom-color: var(--ink);
   }
 }
 

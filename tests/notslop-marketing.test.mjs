@@ -10,6 +10,41 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const MARKETING_DIR = path.join(ROOT_DIR, 'apps', 'marketing');
 const SITES_DIR = path.join(ROOT_DIR, 'sites');
 
+function findUngatedHoverRules(css) {
+  const cleaned = css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\$\{[^}]*\}/g, '');
+  const stack = [];
+  const ungated = [];
+  let token = '';
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (ch === '{') {
+      const prelude = token.trim().replace(/\s+/g, ' ');
+      const insideHoverGate = stack.some(
+        (entry) =>
+          entry === '@media (hover: hover) and (pointer: fine)' ||
+          entry === '@media (prefers-reduced-motion: reduce)',
+      );
+      if (!prelude.startsWith('@') && prelude.includes(':hover') && !insideHoverGate) {
+        ungated.push(prelude);
+      }
+      stack.push(prelude);
+      token = '';
+    } else if (ch === '}') {
+      stack.pop();
+      token = '';
+    } else if (ch === ';') {
+      token = '';
+    } else {
+      token += ch;
+    }
+  }
+
+  return ungated;
+}
+
 test('primary marketing app uses notslop.design branding and locks light-only mode', () => {
   const html = fs.readFileSync(path.join(MARKETING_DIR, 'index.html'), 'utf8');
   assert.match(html, /<title>notslop\.design<\/title>/);
@@ -21,11 +56,13 @@ test('primary marketing app uses notslop.design branding and locks light-only mo
   assert.match(css, /font-family:\s*'DM Sans';/);
   assert.match(css, /font-weight:\s*100 1000;/);
   assert.doesNotMatch(css, /newsreader|--serif/i);
+  assert.match(css, /--rule:\s*#d4d4d0;/);
   assert.match(css, /:root\s*\{[^}]*color-scheme\s*:\s*only light\s*;/s);
   assert.match(css, /\bhtml\s*\{[^}]*color-scheme\s*:\s*only light\s*;/s);
   assert.match(css, /\bhtml\s*\{[^}]*background(?:-color)?\s*:/s);
   assert.match(css, /\bbody\s*\{[^}]*background(?:-color)?\s*:/s);
   assert.doesNotMatch(css, /\.shell\s*\{[^}]*background(?:-color)?\s*:/s);
+  assert.deepEqual(findUngatedHoverRules(css), []);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*transform:\s*none;/);
   assert.doesNotMatch(css, /prefers-color-scheme\s*:\s*dark/i);
 
@@ -46,6 +83,12 @@ test('primary marketing app uses notslop.design branding and locks light-only mo
   assert.doesNotMatch(serverMjs, /Georgia|Iowan Old Style/i);
   assert.match(serverMjs, /box-sizing:\s*border-box;/);
   assert.match(serverMjs, /a:focus-visible\s*\{/);
+  const styleBlocks = [...serverMjs.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+  assert.equal(styleBlocks.length, 2);
+  for (const block of styleBlocks) {
+    assert.deepEqual(findUngatedHoverRules(block), []);
+    assert.match(block, /#d4d4d0/);
+  }
 });
 
 test('fake Northstar Labs client1 is removed and Mentor My Steps is discovered', () => {

@@ -344,8 +344,8 @@ function sendDevSiteStatusPage(req, res, site, devEntry) {
     p { line-height: 1.55; color: #2b2b29; font-size: 1.05rem; font-weight: 500; overflow-wrap: break-word; }
     code { background: #f2f2ef; padding: 2px 6px; font-size: 0.9em; color: #111111; font-weight: 600; overflow-wrap: anywhere; }
     a { color: #111111; font-weight: 800; letter-spacing: -0.03em; text-decoration: none; border-bottom: 2px solid #111111; padding-bottom: 3px; transition: opacity 160ms ease; }
-    a:hover { opacity: 0.72; }
     a:focus-visible { outline: 2px solid #111111; outline-offset: 5px; }
+    @media (hover: hover) and (pointer: fine) { a:hover { opacity: 0.72; } }
     @media (prefers-reduced-motion: reduce) { a { transition: none; } }
   </style>
 </head>
@@ -482,10 +482,10 @@ function sendNotFound(res, pathname, parentLink = '/') {
     .code { font-size: 0.95rem; font-weight: 800; letter-spacing: 0.04em; color: #111111; text-transform: uppercase; }
     h1 { font-weight: 800; font-size: clamp(1.85rem, 5.5vw, 2.5rem); line-height: 1.04; margin: 12px 0 14px; letter-spacing: -0.04em; overflow-wrap: break-word; }
     p { line-height: 1.55; color: #2b2b29; font-size: 1.0625rem; font-weight: 500; margin: 0; overflow-wrap: anywhere; }
-    .links { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 16px 28px; font-size: 1.05rem; font-weight: 800; letter-spacing: -0.03em; }
-    a { color: #111111; text-decoration: none; border-bottom: 2px solid #111111; padding-bottom: 3px; transition: opacity 160ms ease; }
-    a:hover { opacity: 0.72; }
+    .links { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 16px 28px; font-size: 1.05rem; }
+    a { color: #111111; font-weight: 800; letter-spacing: -0.03em; text-decoration: none; border-bottom: 2px solid #111111; padding-bottom: 3px; transition: opacity 160ms ease; }
     a:focus-visible { outline: 2px solid #111111; outline-offset: 5px; }
+    @media (hover: hover) and (pointer: fine) { a:hover { opacity: 0.72; } }
     @media (prefers-reduced-motion: reduce) { a { transition: none; } }
   </style>
 </head>
