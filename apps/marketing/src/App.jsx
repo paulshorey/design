@@ -217,26 +217,51 @@ function ClientShowcasePage({ catalog }) {
       <h1 className="exhibition-title">{client.name}</h1>
 
       <div className="studies-grid">
-        {client.designs.map((site, index) => (
-          <a className="study" href={site.urlPath} key={site.key}>
-            <div className="study-body">
-              <span className="index-num">{formatIndex(index)}</span>
-              <h2 className="study-title">
-                {formatStudyTitle(site.title, client.name)}
-              </h2>
-              {site.description && (
-                <p className="study-description">{site.description}</p>
-              )}
-            </div>
+        {client.designs.map((site, index) => {
+          const studyTitle = formatStudyTitle(site.title, client.name);
+          return (
+            <article className="study" key={site.key}>
+              <div className="study-body">
+                <span className="index-num">{formatIndex(index)}</span>
+                <h2 className="study-title">
+                  <a className="study-title-link" href={site.urlPath}>
+                    {studyTitle}
+                  </a>
+                </h2>
+                {site.description && (
+                  <p className="study-description">{site.description}</p>
+                )}
+              </div>
 
-            <span className="study-action">
-              View{' '}
-              <span className="study-arrow" aria-hidden="true">
-                ↗
-              </span>
-            </span>
-          </a>
-        ))}
+              <div className="study-actions">
+                <a
+                  className="study-action"
+                  href={site.urlPath}
+                  aria-label={`View ${studyTitle}`}
+                >
+                  View{' '}
+                  <span className="study-arrow" aria-hidden="true">
+                    ↗
+                  </span>
+                </a>
+
+                {site.downloadUrl && (
+                  <a
+                    className="study-action study-action--download"
+                    href={site.downloadUrl}
+                    download={site.downloadFilename || undefined}
+                    aria-label={`Download .zip for ${studyTitle}`}
+                  >
+                    Download .zip{' '}
+                    <span className="study-download-arrow" aria-hidden="true">
+                      ↓
+                    </span>
+                  </a>
+                )}
+              </div>
+            </article>
+          );
+        })}
       </div>
     </section>
   );

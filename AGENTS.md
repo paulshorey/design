@@ -10,7 +10,8 @@ One Node.js gateway (`server/index.mjs`) serves the entire domain on a single ex
   - `/<client>` pages are **auto-generated** from `GET /api/sites`, which scans `sites/<client>/<design>/`.
 - **Level 2 (`/<client>/<design>/...`)** → standalone minisites in `sites/<client>/<design>/`.
   - Requests to `/<client>/<design>` without a trailing slash receive a `302` redirect to `/<client>/<design>/` so relative links (`styles.css`, `assets/...`, `donate.html`) always resolve inside the minisite.
-  - For static/built minisite serving, internal top-level files (`site.json`, `server.mjs`, `server.js`, `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `README.md`, `review/`, `vite.config.*`), `node_modules/`, and hidden dotfiles (except `.well-known/`) return `404` over HTTP. Avoid naming public static routes `review/` or `README.md`. (In dev mode, Vite minisites are proxied directly to their local Vite dev server.)
+  - Requests to `/<client>/<design>.zip` download a `.zip` archive of the minisite's public files (pre-built into `dist/zips/` by `pnpm build` for production and generated on demand in dev or if source files changed).
+  - For static/built minisite serving and `.zip` archives, internal top-level files (`site.json`, `server.mjs`, `server.js`, `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `README.md`, `review/`, `archive/`, `vite.config.*`), `node_modules/`, and hidden dotfiles (except `.well-known/`) are excluded (returning `404` over HTTP). Avoid naming public static routes `review/`, `archive/`, or `README.md`. (In dev mode, Vite minisites are proxied directly to their local Vite dev server.)
 
 ## Adding a New Client Showcase (`sites/<client>/<design>/`)
 

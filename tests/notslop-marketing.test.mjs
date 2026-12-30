@@ -77,6 +77,8 @@ test('primary marketing app uses notslop.design branding and locks light-only mo
   assert.match(appJsx, /Paul Shorey/);
   assert.match(appJsx, /https:\/\/paulshorey\.com/);
   assert.match(appJsx, /\/__notslop_events/);
+  assert.match(appJsx, /site\.downloadUrl/);
+  assert.match(appJsx, /Download \.zip/);
   assert.doesNotMatch(appJsx, /noslop/i);
 
   const serverMjs = fs.readFileSync(path.join(ROOT_DIR, 'server', 'index.mjs'), 'utf8');
@@ -104,5 +106,20 @@ test('fake Northstar Labs client1 is removed and Mentor My Steps is discovered',
   assert.deepEqual(
     mmsClient.designs.map((design) => design.design),
     ['design1', 'design2'],
+  );
+  assert.deepEqual(
+    mmsClient.designs.map((design) => design.title),
+    [
+      'Mentor My Steps — Concept 1 (Clean Editorial)',
+      'Mentor My Steps — Concept 2 (Crest Editorial)',
+    ],
+  );
+  assert.deepEqual(
+    mmsClient.designs.map((design) => design.downloadUrl),
+    ['/mentormysteps/design1.zip', '/mentormysteps/design2.zip'],
+  );
+  assert.deepEqual(
+    mmsClient.designs.map((design) => design.downloadFilename),
+    ['mentormysteps-design1.zip', 'mentormysteps-design2.zip'],
   );
 });
