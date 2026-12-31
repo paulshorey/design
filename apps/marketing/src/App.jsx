@@ -166,6 +166,132 @@ function AboutPage() {
   );
 }
 
+function renderInlineMarkdown(text) {
+  const tokenRegex = /(\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\))/g;
+  const nodes = [];
+  let lastIndex = 0;
+  let match;
+  let keyIdx = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+
+    if (match[2] !== undefined) {
+      nodes.push(<strong key={`b-${keyIdx++}`}>{renderInlineMarkdown(match[2])}</strong>);
+    } else if (match[3] !== undefined) {
+      nodes.push(
+        <code className="handoff-code" key={`c-${keyIdx++}`}>
+          {match[3]}
+        </code>,
+      );
+    } else if (match[4] !== undefined && match[5] !== undefined) {
+      const href = match[5].trim();
+      const safeHref = /^(https?:\/\/|mailto:|tel:)/i.test(href) ? href : null;
+      if (safeHref) {
+        const isExternal = /^https?:\/\//i.test(safeHref);
+        nodes.push(
+          <a
+            key={`l-${keyIdx++}`}
+            className="inline-link"
+            href={safeHref}
+            target={isExternal ? '_blank' : undefined}
+            rel={isExternal ? 'noopener noreferrer' : undefined}
+          >
+            {match[4]}
+          </a>,
+        );
+      } else {
+        nodes.push(match[4]);
+      }
+    }
+
+    lastIndex = tokenRegex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+
+  return nodes;
+}
+
+function ClientHandoffSection({ handoff }) {
+  if (!handoff) return null;
+
+  return (
+    <section
+      id="launch-recommendations"
+      className="handoff"
+      aria-labelledby="handoff-heading"
+    >
+      <header className="handoff-header">
+        <p className="handoff-kicker">Before Launch</p>
+        <h2 id="handoff-heading" className="handoff-title">
+          {handoff.title}
+        </h2>
+        {handoff.intro?.length > 0 && (
+          <div className="handoff-intro">
+            {handoff.intro.map((paragraph, idx) => (
+              <p key={idx}>{renderInlineMarkdown(paragraph)}</p>
+            ))}
+          </div>
+        )}
+      </header>
+
+      <ol className="handoff-sections">
+        {handoff.sections.map((section, sectionIdx) => (
+          <li className="handoff-section" key={section.heading}>
+            <div className="handoff-section-head">
+              <span className="index-num">{formatIndex(sectionIdx)}</span>
+              <h3 className="handoff-section-title">{section.heading}</h3>
+            </div>
+            <div className="handoff-section-body">
+              {section.blocks.map((block, blockIdx) => {
+                if (block.type === 'paragraph') {
+                  return (
+                    <p className="handoff-paragraph" key={blockIdx}>
+                      {renderInlineMarkdown(block.text)}
+                    </p>
+                  );
+                }
+                if (block.type === 'subheading') {
+                  return (
+                    <h4 className="handoff-subheading" key={blockIdx}>
+                      {block.text}
+                    </h4>
+                  );
+                }
+                if (block.type === 'list') {
+                  const ListTag = block.ordered ? 'ol' : 'ul';
+                  return (
+                    <ListTag className="handoff-list" key={blockIdx}>
+                      {block.items.map((item, itemIdx) => (
+                        <li key={itemIdx}>
+                          <span>{renderInlineMarkdown(item.text)}</span>
+                          {item.subitems?.length > 0 && (
+                            <ul className="handoff-sublist">
+                              {item.subitems.map((sub, subIdx) => (
+                                <li key={subIdx}>{renderInlineMarkdown(sub)}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ListTag>
+                  );
+                }
+                return null;
+              })}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 function ClientShowcasePage({ catalog }) {
   const { clientSlug } = useParams();
   const client = catalog.clients.find((c) => c.slug === clientSlug);
@@ -214,7 +340,18 @@ function ClientShowcasePage({ catalog }) {
         Collection
       </Link>
 
-      <h1 className="exhibition-title">{client.name}</h1>
+      <div className="exhibition-header">
+        <h1 className="exhibition-title">{client.name}</h1>
+
+        {client.handoff && (
+          <a className="handoff-jump" href="#launch-recommendations">
+            Launch readiness &amp; client handoff notes{' '}
+            <span className="handoff-jump-arrow" aria-hidden="true">
+              ↓
+            </span>
+          </a>
+        )}
+      </div>
 
       <div className="studies-grid">
         {client.designs.map((site, index) => {
@@ -263,6 +400,8 @@ function ClientShowcasePage({ catalog }) {
           );
         })}
       </div>
+
+      <ClientHandoffSection handoff={client.handoff} />
     </section>
   );
 }
