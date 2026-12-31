@@ -65,6 +65,8 @@ a:focus-visible {
 a:where(:not(.wordmark.active, .collection-row)),
 .collection-name {
   --paint: 28 218 235;
+  color: color-mix(in srgb, rgb(var(--paint)) 40%, black);
+  border-bottom: solid 2px rgb(var(--paint));
   background-image:
     linear-gradient(179deg, transparent 5%, rgb(var(--paint) / 16%) 18% 78%, transparent 94%),
     linear-gradient(1deg, transparent 4%, rgb(var(--paint) / 15%) 14% 70%, transparent 91%);
@@ -101,7 +103,6 @@ a:where(:not(.wordmark.active, .collection-row)),
   font-weight: 800;
   letter-spacing: -0.04em;
   line-height: 1;
-  color: var(--ink);
   transition: opacity 160ms ease;
 }
 
@@ -117,15 +118,12 @@ a:where(:not(.wordmark.active, .collection-row)),
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1;
-  color: var(--ink-secondary);
   padding: 4px 0 5px;
-  border-bottom: 2px solid transparent;
   transition: color 160ms ease, border-color 160ms ease, opacity 160ms ease;
 }
 
 .site-nav a.active {
-  color: var(--ink);
-  border-bottom-color: var(--ink);
+  box-shadow: 0 2px currentColor;
 }
 
 .visually-hidden {
@@ -200,7 +198,6 @@ a:where(:not(.wordmark.active, .collection-row)),
   line-height: 1.04;
   letter-spacing: -0.04em;
   overflow-wrap: break-word;
-  color: var(--ink);
   transition: transform 240ms var(--ease-snappy);
 }
 
@@ -231,12 +228,10 @@ a:where(:not(.wordmark.active, .collection-row)),
   font-size: clamp(1rem, 1.35vw, 1.125rem);
   font-weight: 800;
   letter-spacing: -0.03em;
-  color: var(--ink);
   margin-bottom: clamp(24px, 4vw, 36px);
   align-self: flex-start;
   padding-bottom: 3px;
-  border-bottom: 2px solid transparent;
-  transition: border-color 160ms ease;
+  transition: opacity 160ms ease;
 }
 
 .back-arrow {
@@ -271,10 +266,8 @@ a:where(:not(.wordmark.active, .collection-row)),
   font-size: clamp(0.98rem, 1.3vw, 1.08rem);
   font-weight: 800;
   letter-spacing: -0.025em;
-  color: var(--ink-secondary);
   padding-bottom: 3px;
-  border-bottom: 2px solid var(--rule);
-  transition: color 160ms ease, border-color 160ms ease;
+  transition: opacity 160ms ease;
 }
 
 .handoff-jump-arrow {
@@ -312,7 +305,6 @@ a:where(:not(.wordmark.active, .collection-row)),
 }
 
 .study-title-link {
-  color: inherit;
   text-decoration: none;
   transition: opacity 160ms ease;
 }
@@ -341,15 +333,11 @@ a:where(:not(.wordmark.active, .collection-row)),
   font-size: 1.0625rem;
   font-weight: 800;
   letter-spacing: -0.03em;
-  color: var(--ink);
   padding-bottom: 3px;
-  border-bottom: 2px solid var(--ink);
   transition: color 160ms ease, border-color 160ms ease, opacity 160ms ease;
 }
 
 .study-action--download {
-  color: var(--ink-secondary);
-  border-bottom-color: var(--rule);
 }
 
 .study-arrow,
@@ -534,9 +522,7 @@ ol.handoff-list {
   white-space: nowrap;
   font-weight: 800;
   letter-spacing: -0.03em;
-  color: var(--ink);
   text-decoration: none;
-  border-bottom: 2px solid var(--ink);
   padding-bottom: 2px;
   transition: opacity 160ms ease;
 }
@@ -593,8 +579,7 @@ ol.handoff-list {
 .site-footer a {
   text-decoration: none;
   padding-bottom: 3px;
-  border-bottom: 2px solid transparent;
-  transition: border-color 160ms ease;
+  transition: opacity 160ms ease;
 }
 
 /* Fine-pointer hover states, motion & sibling dimming */
@@ -605,7 +590,6 @@ ol.handoff-list {
   }
 
   .site-nav a:not(.active):hover {
-    color: var(--ink);
     opacity: 0.72;
   }
 
@@ -622,7 +606,7 @@ ol.handoff-list {
   }
 
   .back-link:hover {
-    border-bottom-color: var(--ink);
+    opacity: 0.75;
   }
 
   .back-link:hover .back-arrow {
@@ -630,8 +614,7 @@ ol.handoff-list {
   }
 
   .handoff-jump:hover {
-    color: var(--ink);
-    border-bottom-color: var(--ink);
+    opacity: 0.75;
   }
 
   .handoff-jump:hover .handoff-jump-arrow {
@@ -651,8 +634,6 @@ ol.handoff-list {
   }
 
   .study-action--download:hover {
-    color: var(--ink);
-    border-bottom-color: var(--ink);
     opacity: 1;
   }
 
@@ -669,7 +650,7 @@ ol.handoff-list {
   }
 
   .site-footer a:hover {
-    border-bottom-color: var(--ink);
+    opacity: 0.75;
   }
 }
 
