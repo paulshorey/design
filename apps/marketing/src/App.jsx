@@ -1,11 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Link,
-  NavLink,
-  Route,
-  Routes,
-  useParams,
-} from 'react-router-dom';
+import React, { useEffect, useState } from "react";
+import { Link, NavLink, Route, Routes, useParams } from "react-router-dom";
 
 function useSitesCatalog() {
   const [state, setState] = useState({
@@ -21,7 +15,7 @@ function useSitesCatalog() {
 
     function loadCatalog() {
       const seq = ++requestSeq;
-      fetch('/api/sites', { cache: 'no-store' })
+      fetch("/api/sites", { cache: "no-store" })
         .then((res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.json();
@@ -45,17 +39,20 @@ function useSitesCatalog() {
 
     let events;
     let seenConnected = false;
-    if (import.meta.env.DEV && typeof EventSource !== 'undefined') {
-      events = new EventSource('/__notslop_events');
+    if (import.meta.env.DEV && typeof EventSource !== "undefined") {
+      events = new EventSource("/__notslop_events");
       events.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type === 'connected') {
+          if (msg.type === "connected") {
             if (seenConnected) {
               loadCatalog();
             }
             seenConnected = true;
-          } else if (msg.type === 'sites-changed' || msg.type === 'site-ready') {
+          } else if (
+            msg.type === "sites-changed" ||
+            msg.type === "site-ready"
+          ) {
             loadCatalog();
           }
         } catch {
@@ -80,18 +77,20 @@ function useDocumentTitle(title) {
 }
 
 function formatIndex(index) {
-  return String(index + 1).padStart(2, '0');
+  return String(index + 1).padStart(2, "0");
 }
 
 function formatStudyTitle(title, clientName) {
   if (!title || !clientName) return title;
-  const escaped = clientName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const stripped = title.replace(new RegExp(`^${escaped}\\s*[—–-]\\s*`, 'i'), '').trim();
+  const escaped = clientName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stripped = title
+    .replace(new RegExp(`^${escaped}\\s*[—–-]\\s*`, "i"), "")
+    .trim();
   return stripped || title;
 }
 
 function CollectionPage({ catalog }) {
-  useDocumentTitle('notslop.design');
+  useDocumentTitle("notslop.design");
 
   if (catalog.loading) {
     return <section className="stage" aria-busy="true" />;
@@ -126,7 +125,7 @@ function CollectionPage({ catalog }) {
                 <span className="collection-name">{client.name}</span>
                 <span className="collection-meta">
                   <span>
-                    {count} {count === 1 ? 'concept' : 'concepts'}
+                    {count} {count === 1 ? "concept" : "concepts"}
                   </span>
                   <span className="collection-arrow" aria-hidden="true">
                     →
@@ -142,24 +141,26 @@ function CollectionPage({ catalog }) {
 }
 
 function AboutPage() {
-  useDocumentTitle('About — notslop.design');
+  useDocumentTitle("About — notslop.design");
 
   return (
     <section className="stage" aria-label="About">
-      <h1 className="about-statement">A design showcase by Paul{'\u00A0'}Shorey.</h1>
+      <h1 className="about-statement">
+        A design showcase by Paul{"\u00A0"}Shorey.
+      </h1>
       <p className="about-note">
-        Visit{' '}
+        Visit{" "}
         <a
           className="inline-link"
           href="https://paulshorey.com"
           target="_blank"
           rel="noopener noreferrer"
         >
-          paulshorey.com{' '}
+          paulshorey.com{" "}
           <span className="inline-arrow" aria-hidden="true">
             ↗
           </span>
-        </a>{' '}
+        </a>{" "}
         for more information and to contact the designer.
       </p>
     </section>
@@ -179,7 +180,9 @@ function renderInlineMarkdown(text) {
     }
 
     if (match[2] !== undefined) {
-      nodes.push(<strong key={`b-${keyIdx++}`}>{renderInlineMarkdown(match[2])}</strong>);
+      nodes.push(
+        <strong key={`b-${keyIdx++}`}>{renderInlineMarkdown(match[2])}</strong>,
+      );
     } else if (match[3] !== undefined) {
       nodes.push(
         <code className="handoff-code" key={`c-${keyIdx++}`}>
@@ -196,8 +199,8 @@ function renderInlineMarkdown(text) {
             key={`l-${keyIdx++}`}
             className="inline-link"
             href={safeHref}
-            target={isExternal ? '_blank' : undefined}
-            rel={isExternal ? 'noopener noreferrer' : undefined}
+            target={isExternal ? "_blank" : undefined}
+            rel={isExternal ? "noopener noreferrer" : undefined}
           >
             {match[4]}
           </a>,
@@ -249,22 +252,22 @@ function ClientHandoffSection({ handoff }) {
             </div>
             <div className="handoff-section-body">
               {section.blocks.map((block, blockIdx) => {
-                if (block.type === 'paragraph') {
+                if (block.type === "paragraph") {
                   return (
                     <p className="handoff-paragraph" key={blockIdx}>
                       {renderInlineMarkdown(block.text)}
                     </p>
                   );
                 }
-                if (block.type === 'subheading') {
+                if (block.type === "subheading") {
                   return (
                     <h4 className="handoff-subheading" key={blockIdx}>
                       {block.text}
                     </h4>
                   );
                 }
-                if (block.type === 'list') {
-                  const ListTag = block.ordered ? 'ol' : 'ul';
+                if (block.type === "list") {
+                  const ListTag = block.ordered ? "ol" : "ul";
                   return (
                     <ListTag className="handoff-list" key={blockIdx}>
                       {block.items.map((item, itemIdx) => (
@@ -273,7 +276,9 @@ function ClientHandoffSection({ handoff }) {
                           {item.subitems?.length > 0 && (
                             <ul className="handoff-sublist">
                               {item.subitems.map((sub, subIdx) => (
-                                <li key={subIdx}>{renderInlineMarkdown(sub)}</li>
+                                <li key={subIdx}>
+                                  {renderInlineMarkdown(sub)}
+                                </li>
                               ))}
                             </ul>
                           )}
@@ -298,10 +303,10 @@ function ClientShowcasePage({ catalog }) {
 
   useDocumentTitle(
     catalog.loading || catalog.error
-      ? 'notslop.design'
+      ? "notslop.design"
       : client
         ? `${client.name} — notslop.design`
-        : 'Not Found — notslop.design',
+        : "Not Found — notslop.design",
   );
 
   if (catalog.loading) {
@@ -324,7 +329,7 @@ function ClientShowcasePage({ catalog }) {
         <Link className="back-link" to="/">
           <span className="back-arrow" aria-hidden="true">
             ←
-          </span>{' '}
+          </span>{" "}
           Collection
         </Link>
       </section>
@@ -338,7 +343,7 @@ function ClientShowcasePage({ catalog }) {
 
         {client.handoff && (
           <a className="handoff-jump" href="#launch-recommendations">
-            Launch readiness &amp; client handoff notes{' '}
+            Launch readiness &amp; client handoff notes{" "}
             <span className="handoff-jump-arrow" aria-hidden="true">
               ↓
             </span>
@@ -368,7 +373,7 @@ function ClientShowcasePage({ catalog }) {
                   href={site.urlPath}
                   aria-label={`View ${studyTitle}`}
                 >
-                  View{' '}
+                  View{" "}
                   <span className="study-arrow" aria-hidden="true">
                     ↗
                   </span>
@@ -381,7 +386,7 @@ function ClientShowcasePage({ catalog }) {
                     download={site.downloadFilename || undefined}
                     aria-label={`Download .zip for ${studyTitle}`}
                   >
-                    Download .zip{' '}
+                    Download .zip{" "}
                     <span className="study-download-arrow" aria-hidden="true">
                       ↓
                     </span>
@@ -410,7 +415,7 @@ export default function App() {
 
         <nav className="site-nav" aria-label="Primary">
           <NavLink to="/" end>
-            Collection
+            Concepts
           </NavLink>
           <NavLink to="/about">About</NavLink>
         </nav>
