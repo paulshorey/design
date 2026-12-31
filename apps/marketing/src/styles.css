@@ -62,11 +62,11 @@ a:focus-visible {
 }
 
 /* A translucent wash with two uneven, overlapping passes. */
-a:where(:not(.wordmark.active, .collection-row)),
+a:where(:not(.wordmark.active, .collection-row, .study-title-link)),
 .collection-name {
   --paint: 28 218 235;
-  color: color-mix(in srgb, rgb(var(--paint)) 40%, black);
-  border-bottom: solid 2px rgb(var(--paint));
+  color: color-mix(in srgb, rgb(var(--paint)) 55%, black);
+  border-bottom: solid 2px rgb(var(--paint) / 12%);
   background-image:
     linear-gradient(179deg, transparent 5%, rgb(var(--paint) / 16%) 18% 78%, transparent 94%),
     linear-gradient(1deg, transparent 4%, rgb(var(--paint) / 15%) 14% 70%, transparent 91%);
