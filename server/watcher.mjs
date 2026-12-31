@@ -212,7 +212,7 @@ export function createSitesWatcher(sitesDir, { intervalMs = 500, onChange, onPol
 
     for (const { rel, kind } of changes) {
       const parts = rel.split('/');
-      if (parts.length >= 2) {
+      if (parts.length >= 3) {
         const siteKey = `${parts[0]}/${parts[1]}`;
         touchedSites.add(siteKey);
         const fileInSite = parts.slice(2).join('/');

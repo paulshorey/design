@@ -53,6 +53,146 @@ function readJsonIfExists(filePath) {
   }
 }
 
+function readTextIfExists(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function parseHandoffMarkdown(markdown) {
+  if (typeof markdown !== 'string' || !markdown.trim()) return null;
+
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  let title = 'Launch Readiness & Client Handoff';
+  const intro = [];
+  const sections = [];
+  let currentSection = null;
+  let paragraphLines = [];
+  let activeList = null;
+
+  function flushParagraph() {
+    if (paragraphLines.length === 0) return;
+    const text = paragraphLines.join(' ').trim();
+    paragraphLines = [];
+    if (!text) return;
+    if (currentSection) {
+      currentSection.blocks.push({ type: 'paragraph', text });
+    } else {
+      intro.push(text);
+    }
+  }
+
+  function flushList() {
+    if (!activeList || activeList.items.length === 0) {
+      activeList = null;
+      return;
+    }
+    if (currentSection) {
+      currentSection.blocks.push(activeList);
+    } else {
+      for (const item of activeList.items) {
+        intro.push(item.text);
+      }
+    }
+    activeList = null;
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    const h1Match = rawLine.match(/^#\s+(.+)$/);
+    if (h1Match && !currentSection && intro.length === 0 && sections.length === 0) {
+      title = h1Match[1].trim();
+      continue;
+    }
+
+    const h2Match = rawLine.match(/^##\s+(.+)$/);
+    if (h2Match) {
+      flushParagraph();
+      flushList();
+      currentSection = { heading: h2Match[1].trim(), blocks: [] };
+      sections.push(currentSection);
+      continue;
+    }
+
+    const h3Match = rawLine.match(/^###\s+(.+)$/);
+    if (h3Match) {
+      flushParagraph();
+      flushList();
+      if (!currentSection) {
+        currentSection = { heading: h3Match[1].trim(), blocks: [] };
+        sections.push(currentSection);
+      } else {
+        currentSection.blocks.push({ type: 'subheading', text: h3Match[1].trim() });
+      }
+      continue;
+    }
+
+    const nestedBulletMatch = rawLine.match(/^(?:\s{2,}|\t+)[-*]\s+(.+)$/);
+    if (nestedBulletMatch && activeList && activeList.items.length > 0) {
+      const parentItem = activeList.items[activeList.items.length - 1];
+      parentItem.subitems.push(nestedBulletMatch[1].trim());
+      continue;
+    }
+
+    const bulletMatch = rawLine.match(/^[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      flushParagraph();
+      if (!activeList || activeList.ordered) {
+        flushList();
+        activeList = { type: 'list', ordered: false, items: [] };
+      }
+      activeList.items.push({ text: bulletMatch[1].trim(), subitems: [] });
+      continue;
+    }
+
+    const orderedMatch = rawLine.match(/^\d+\.\s+(.+)$/);
+    if (orderedMatch) {
+      flushParagraph();
+      if (!activeList || !activeList.ordered) {
+        flushList();
+        activeList = { type: 'list', ordered: true, items: [] };
+      }
+      activeList.items.push({ text: orderedMatch[1].trim(), subitems: [] });
+      continue;
+    }
+
+    if (activeList && activeList.items.length > 0 && /^\s{2,}\S/.test(rawLine)) {
+      const lastItem = activeList.items[activeList.items.length - 1];
+      if (lastItem.subitems.length > 0) {
+        lastItem.subitems[lastItem.subitems.length - 1] += ` ${trimmed}`;
+      } else {
+        lastItem.text += ` ${trimmed}`;
+      }
+      continue;
+    }
+
+    flushList();
+    paragraphLines.push(trimmed);
+  }
+
+  flushParagraph();
+  flushList();
+
+  if (intro.length === 0 && sections.length === 0) return null;
+
+  return { title, intro, sections };
+}
+
+function readClientHandoff(clientDir) {
+  const raw = readTextIfExists(path.join(clientDir, 'handoff.md'));
+  return parseHandoffMarkdown(raw);
+}
+
 function humanizeSlug(slug) {
   return slug
     .replace(/[-_]+/g, ' ')
@@ -238,6 +378,7 @@ export function discoverSites(sitesDir) {
           name: site.clientName,
           urlPath: `/${clientSlug}`,
           designs: [],
+          handoff: readClientHandoff(clientDir),
         });
       }
       clientMap.get(clientSlug).designs.push(publicSite);
