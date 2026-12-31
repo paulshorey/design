@@ -64,8 +64,8 @@ a:focus-visible {
 /* A translucent wash with two uneven, overlapping passes. */
 a:where(:not(.wordmark.active, .collection-row, .study-title-link)),
 .collection-name {
-  --paint: 28 218 235;
-  color: color-mix(in srgb, rgb(var(--paint)) 55%, black);
+  --paint: 0 200 230;
+  color: color-mix(in srgb, rgb(var(--paint)) 75%, black);
   border-bottom: solid 2px rgb(var(--paint) / 12%);
   background-image:
     linear-gradient(179deg, transparent 5%, rgb(var(--paint) / 16%) 18% 78%, transparent 94%),
@@ -79,11 +79,11 @@ a:where(:not(.wordmark.active, .collection-row, .study-title-link)),
 
 .site-header .wordmark:not(.active),
 .site-footer a {
-  --paint: 245 58 173;
+  --paint: 255 115 175;
 }
 
 .site-nav a {
-  --paint: 255 218 0;
+  --paint: 255 200 0;
 }
 
 /* Header */
