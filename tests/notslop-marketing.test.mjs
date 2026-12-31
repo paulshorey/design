@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { discoverSites } from '../server/sites.mjs';
+import { discoverSites, parseHandoffMarkdown } from '../server/sites.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -122,4 +122,44 @@ test('fake Northstar Labs client1 is removed and Mentor My Steps is discovered',
     mmsClient.designs.map((design) => design.downloadFilename),
     ['mentormysteps-design1.zip', 'mentormysteps-design2.zip'],
   );
+  assert.ok(mmsClient.handoff, 'mentormysteps client should include combined handoff recommendations');
+  assert.equal(mmsClient.handoff.title, 'Launch Readiness & Client Handoff');
+  assert.ok(mmsClient.handoff.intro.length >= 1);
+  assert.equal(mmsClient.handoff.sections.length, 5);
+  assert.equal(
+    fs.existsSync(path.join(SITES_DIR, 'mentormysteps', 'design1', 'review', 'owner-brief.md')),
+    false,
+    'per-design owner-brief.md should be replaced by combined client handoff.md',
+  );
+});
+
+test('parseHandoffMarkdown parses title, intro, headings, paragraphs, and nested lists', () => {
+  const parsed = parseHandoffMarkdown([
+    '# Client Launch Guide',
+    '',
+    'Opening paragraph.',
+    '',
+    '## Photos',
+    '',
+    'Replace placeholders.',
+    '',
+    '- **Hero:** Horizontal photo.',
+    '  - Keep faces right-aligned.',
+    '- **Releases:** Written consent.',
+    '',
+    '## Steps',
+    '',
+    '1. Verify phone.',
+    '2. Wire payments.',
+  ].join('\n'));
+
+  assert.equal(parsed.title, 'Client Launch Guide');
+  assert.deepEqual(parsed.intro, ['Opening paragraph.']);
+  assert.equal(parsed.sections.length, 2);
+  assert.equal(parsed.sections[0].heading, 'Photos');
+  assert.equal(parsed.sections[0].blocks[1].type, 'list');
+  assert.equal(parsed.sections[0].blocks[1].ordered, false);
+  assert.deepEqual(parsed.sections[0].blocks[1].items[0].subitems, ['Keep faces right-aligned.']);
+  assert.equal(parsed.sections[1].blocks[0].ordered, true);
+  assert.equal(parsed.sections[1].blocks[0].items.length, 2);
 });
