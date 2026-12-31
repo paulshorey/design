@@ -31,6 +31,7 @@ ENV HOST=0.0.0.0
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/server ./server
 COPY --from=builder /app/apps/marketing/dist ./apps/marketing/dist
+COPY --from=builder /app/dist/zips ./dist/zips
 COPY --from=builder /app/sites ./sites
 
 EXPOSE 3000

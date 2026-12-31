@@ -243,7 +243,6 @@ a:focus-visible {
   gap: 28px;
   padding-top: 24px;
   border-top: 2px solid var(--rule);
-  text-decoration: none;
   transition: border-color 180ms ease;
 }
 
@@ -263,6 +262,12 @@ a:focus-visible {
   color: var(--ink);
 }
 
+.study-title-link {
+  color: inherit;
+  text-decoration: none;
+  transition: opacity 160ms ease;
+}
+
 .study-description {
   margin: 0;
   font-size: clamp(1.0625rem, 1.3vw, 1.125rem);
@@ -272,21 +277,34 @@ a:focus-visible {
   max-width: 42ch;
 }
 
+.study-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 16px 28px;
+}
+
 .study-action {
   display: inline-flex;
   align-items: baseline;
   gap: 8px;
-  align-self: flex-start;
+  text-decoration: none;
   font-size: 1.0625rem;
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--ink);
   padding-bottom: 3px;
   border-bottom: 2px solid var(--ink);
-  transition: opacity 160ms ease;
+  transition: color 160ms ease, border-color 160ms ease, opacity 160ms ease;
 }
 
-.study-arrow {
+.study-action--download {
+  color: var(--ink-secondary);
+  border-bottom-color: var(--rule);
+}
+
+.study-arrow,
+.study-download-arrow {
   display: inline-block;
   transition: transform 220ms var(--ease-snappy);
 }
@@ -420,12 +438,26 @@ a:focus-visible {
     border-top-color: var(--ink);
   }
 
-  .study:hover .study-action {
+  .study-title-link:hover {
     opacity: 0.72;
   }
 
-  .study:hover .study-arrow {
+  .study-action:hover {
+    opacity: 0.72;
+  }
+
+  .study-action:hover .study-arrow {
     transform: translate(4px, -4px);
+  }
+
+  .study-action--download:hover {
+    color: var(--ink);
+    border-bottom-color: var(--ink);
+    opacity: 1;
+  }
+
+  .study-action--download:hover .study-download-arrow {
+    transform: translateY(3px);
   }
 
   .inline-link:hover {
@@ -466,8 +498,10 @@ a:focus-visible {
   .back-link,
   .back-arrow,
   .study,
+  .study-title-link,
   .study-action,
   .study-arrow,
+  .study-download-arrow,
   .inline-link,
   .inline-arrow,
   .site-footer a {
@@ -477,7 +511,8 @@ a:focus-visible {
   .collection-row:hover .collection-name,
   .collection-row:hover .collection-arrow,
   .back-link:hover .back-arrow,
-  .study:hover .study-arrow,
+  .study-action:hover .study-arrow,
+  .study-action--download:hover .study-download-arrow,
   .inline-link:hover .inline-arrow {
     transform: none;
   }

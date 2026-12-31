@@ -2,7 +2,18 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverSites, isManagedViteDevSite, resolveMinisite } from './sites.mjs';
+import {
+  canDownloadMinisite,
+  discoverSites,
+  isBlockedMinisiteSegments,
+  isManagedViteDevSite,
+  resolveMinisite,
+} from './sites.mjs';
+import {
+  createSiteZipBuffer,
+  getPrebuiltZipPath,
+  getSiteZipLatestMtimeMs,
+} from './zip.mjs';
 import { proxyHttpRequest, proxyWsUpgrade } from './proxy.mjs';
 import { createSitesWatcher } from './watcher.mjs';
 
@@ -10,6 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const MARKETING_DIST = path.join(ROOT_DIR, 'apps', 'marketing', 'dist');
 const SITES_DIR = path.join(ROOT_DIR, 'sites');
+const ZIPS_DIR = path.join(ROOT_DIR, 'dist', 'zips');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -50,6 +62,7 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
+  '.zip': 'application/zip',
 };
 
 let cachedProxyFileSig = '';
@@ -509,18 +522,6 @@ function sendNotFound(res, pathname, parentLink = '/') {
   res.end(html);
 }
 
-const BLOCKED_MINISITE_TOP_LEVEL = new Set([
-  'server.mjs',
-  'server.js',
-  'site.json',
-  'package.json',
-  'package-lock.json',
-  'pnpm-lock.yaml',
-  'readme.md',
-  '.gitignore',
-  'review',
-]);
-
 function getSafeFilePath(rootDir, relativePath, { blockInternalFiles = false } = {}) {
   if (typeof relativePath !== 'string' || relativePath.includes('\0')) {
     return null;
@@ -536,20 +537,8 @@ function getSafeFilePath(rootDir, relativePath, { blockInternalFiles = false } =
   const relFromRoot = path.relative(normalizedRoot, candidate);
   const segments = relFromRoot ? relFromRoot.split(path.sep).filter(Boolean) : [];
 
-  if (
-    segments.some((seg) => {
-      const lower = seg.toLowerCase();
-      return (lower.startsWith('.') && lower !== '.well-known') || lower === 'node_modules';
-    })
-  ) {
+  if (isBlockedMinisiteSegments(segments, { blockInternalFiles })) {
     return null;
-  }
-
-  if (blockInternalFiles && segments.length > 0) {
-    const first = segments[0].toLowerCase();
-    if (BLOCKED_MINISITE_TOP_LEVEL.has(first) || first.startsWith('vite.config.')) {
-      return null;
-    }
   }
 
   return candidate;
@@ -687,6 +676,76 @@ function serveFromDirectory(
   sendNotFound(res, pathname, parentLink);
 }
 
+function serveSiteZip(req, res, site, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, {
+      'content-type': 'text/plain; charset=utf-8',
+      allow: 'GET, HEAD',
+    });
+    res.end('Method Not Allowed\n');
+    return;
+  }
+
+  const filename = site.downloadFilename || `${site.client}-${site.design}.zip`;
+  const baseHeaders = {
+    'content-type': 'application/zip',
+    'content-disposition': `attachment; filename="${filename}"`,
+    'cache-control': 'no-cache',
+    'x-content-type-options': 'nosniff',
+    'x-notslop-route': `download:${site.key}`,
+  };
+
+  if (!IS_DEV) {
+    const prebuiltPath = getPrebuiltZipPath(ZIPS_DIR, site.client, site.design);
+    if (prebuiltPath) {
+      try {
+        const zipStat = fs.statSync(prebuiltPath);
+        if (zipStat.isFile() && zipStat.mtimeMs >= getSiteZipLatestMtimeMs(site)) {
+          res.writeHead(200, {
+            ...baseHeaders,
+            'content-length': zipStat.size,
+          });
+          if (req.method === 'HEAD') {
+            res.end();
+            return;
+          }
+          const stream = fs.createReadStream(prebuiltPath);
+          stream.on('error', () => {
+            if (!res.headersSent) {
+              sendNotFound(res, pathname, `/${site.client}`);
+            } else {
+              res.destroy();
+            }
+          });
+          stream.pipe(res);
+          return;
+        }
+      } catch {
+        // Prebuilt archive missing or unreadable; fall back to on-demand generation
+      }
+    }
+  }
+
+  let archive;
+  try {
+    archive = createSiteZipBuffer(site);
+  } catch (err) {
+    console.error(`[gateway] Failed to build ZIP for ${site.key}: ${err.message}`);
+    sendNotFound(res, pathname, `/${site.client}`);
+    return;
+  }
+
+  res.writeHead(200, {
+    ...baseHeaders,
+    'content-length': archive.buffer.length,
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(archive.buffer);
+}
+
 function decodePathname(rawUrl) {
   const url = new URL(rawUrl || '/', 'http://notslop.local');
   const pathname = decodeURIComponent(url.pathname);
@@ -773,8 +832,18 @@ function handleRequest(req, res) {
   const marketingReadyUrl =
     marketingDevEntry?.status === 'ready' && marketingDevEntry.url ? marketingDevEntry.url : '';
 
-  // Level-2+ paths: check for a standalone minisite at sites/<client>/<design>
+  // Level-2+ paths: check for a downloadable ZIP archive or standalone minisite at sites/<client>/<design>
   if (segments.length >= 2) {
+    if (segments.length === 2 && segments[1].endsWith('.zip') && !pathname.endsWith('/')) {
+      const client = segments[0];
+      const design = segments[1].slice(0, -4);
+      const zipSite = resolveMinisite(SITES_DIR, client, design);
+      if (zipSite && canDownloadMinisite(zipSite)) {
+        serveSiteZip(req, res, zipSite, pathname);
+        return;
+      }
+    }
+
     const [client, design] = segments;
     const site = resolveMinisite(SITES_DIR, client, design);
 

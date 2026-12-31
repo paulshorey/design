@@ -3,8 +3,45 @@ import path from 'node:path';
 
 const SAFE_SEGMENT = /^[a-z0-9][a-z0-9_-]*$/i;
 
-function isSafeSegment(value) {
+export const BLOCKED_MINISITE_TOP_LEVEL = new Set([
+  'server.mjs',
+  'server.js',
+  'site.json',
+  'package.json',
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'readme.md',
+  '.gitignore',
+  'review',
+  'archive',
+]);
+
+export function isSafeSegment(value) {
   return typeof value === 'string' && SAFE_SEGMENT.test(value);
+}
+
+export function isBlockedMinisiteSegments(segments, { blockInternalFiles = true } = {}) {
+  if (
+    segments.some((seg) => {
+      const lower = seg.toLowerCase();
+      return (lower.startsWith('.') && lower !== '.well-known') || lower === 'node_modules';
+    })
+  ) {
+    return true;
+  }
+
+  if (blockInternalFiles && segments.length > 0) {
+    const first = segments[0].toLowerCase();
+    if (BLOCKED_MINISITE_TOP_LEVEL.has(first) || first.startsWith('vite.config.')) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function canDownloadMinisite(site) {
+  return Boolean(site && site.type !== 'proxy' && site.hasBuiltOutput);
 }
 
 function readJsonIfExists(filePath) {
@@ -91,12 +128,15 @@ export function resolveMinisite(sitesDir, client, design) {
 
   const hasBuiltOutput =
     type === 'proxy' || fs.existsSync(path.join(serveRoot, 'index.html'));
+  const downloadable = type !== 'proxy' && hasBuiltOutput;
 
   return {
     key: `${client}/${design}`,
     client,
     design,
     urlPath: `/${client}/${design}/`,
+    downloadUrl: downloadable ? `/${client}/${design}.zip` : null,
+    downloadFilename: downloadable ? `${client}-${design}.zip` : null,
     siteDir,
     serveRoot,
     type,
@@ -179,6 +219,8 @@ export function discoverSites(sitesDir) {
         client: site.client,
         design: site.design,
         urlPath: site.urlPath,
+        downloadUrl: site.downloadUrl,
+        downloadFilename: site.downloadFilename,
         type: site.type,
         title: site.title,
         clientName: site.clientName,

@@ -12,13 +12,15 @@ A lightweight Node.js gateway (`server/index.mjs`) routes every request:
 | `/about` | Level 1 | Primary showcase app (client-side SPA route) |
 | `/mentormysteps` | Level 1 | Primary showcase app (client showcase page) |
 | `/mentormysteps/design1/` | Level 2 | Standalone static HTML/CSS site (`sites/mentormysteps/design1`) |
+| `/mentormysteps/design1.zip` | Level 2 | Downloadable `.zip` archive of `sites/mentormysteps/design1` public files |
 | `/mentormysteps/design2/` | Level 2 | Standalone static HTML/CSS site (`sites/mentormysteps/design2`) |
+| `/mentormysteps/design2.zip` | Level 2 | Downloadable `.zip` archive of `sites/mentormysteps/design2` public files |
 | `/api/sites` | Internal API | Auto-discovered JSON catalog of clients and minisites |
 | `/healthz` | Internal API | Health check for Docker and remote hosts (Railway, etc.) |
 
 ### Key Routing Details
 
-- **Auto-discovery**: Any folder under `sites/<client>/<design>/` is automatically served at `/<client>/<design>/` and listed on `/<client>`.
+- **Auto-discovery**: Any folder under `sites/<client>/<design>/` is automatically served at `/<client>/<design>/`, exposed as a downloadable archive at `/<client>/<design>.zip` (excluding internal files like `site.json`, `server.mjs`, `README.md`, `review/`, dotfiles, and `node_modules/`), and listed on `/<client>`.
 - **Canonical trailing slash**: Visiting `/<client>/<design>` redirects (`302`) to `/<client>/<design>/` so relative links (`./styles.css`, `./app.js`, `./materials.html`) always resolve inside the minisite.
 - **Asset safety**: Main marketing assets (like `/assets/*`) never collide with level-2 minisite routes. Nonexistent `/<client>/<missing>` paths return HTTP `404`.
 - **Three minisite types supported**:

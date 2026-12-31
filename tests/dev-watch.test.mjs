@@ -347,7 +347,7 @@ test('production mode disables dev endpoints and static live-reload injection', 
     assert.equal(staticRes.status, 200);
     assert.equal(staticRes.text.includes('/__notslop_events'), false);
 
-    // Mentor My Steps showcase: design1 (from mentor2) & design2 (from mentor)
+    // Mentor My Steps showcase: design1 (Clean Editorial) & design2 (Crest Editorial)
     const m1Redirect = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1`);
     assert.equal(m1Redirect.status, 302);
     assert.equal(m1Redirect.headers.get('location'), '/mentormysteps/design1/');
@@ -355,18 +355,44 @@ test('production mode disables dev endpoints and static live-reload injection', 
     const m1Index = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/`);
     assert.equal(m1Index.status, 200);
     assert.match(m1Index.text, /Mentor My Steps/i);
-    const m1Donate = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/donate.html`);
-    assert.equal(m1Donate.status, 200);
-    const m1Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/assets/images/logo-color.svg`);
+    const m1Programs = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/programs.html`);
+    assert.equal(m1Programs.status, 200);
+    const m1Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1/assets/logo.svg`);
     assert.equal(m1Logo.status, 200);
 
     const m2Index = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/`);
     assert.equal(m2Index.status, 200);
     assert.match(m2Index.text, /Mentor My Steps/i);
-    const m2Programs = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/programs.html`);
-    assert.equal(m2Programs.status, 200);
-    const m2Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/assets/logo.svg`);
+    const m2Donate = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/donate.html`);
+    assert.equal(m2Donate.status, 200);
+    const m2Logo = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design2/assets/images/logo-color.svg`);
     assert.equal(m2Logo.status, 200);
+
+    // Downloadable ZIP archives for each design concept
+    for (const design of ['design1', 'design2']) {
+      const zipUrl = `http://127.0.0.1:${prodPort}/mentormysteps/${design}.zip`;
+      const zipRes = await fetch(zipUrl);
+      assert.equal(zipRes.status, 200, `${design}.zip should return 200`);
+      assert.equal(zipRes.headers.get('content-type'), 'application/zip');
+      assert.equal(
+        zipRes.headers.get('content-disposition'),
+        `attachment; filename="mentormysteps-${design}.zip"`,
+      );
+      const zipBytes = Buffer.from(await zipRes.arrayBuffer());
+      assert.equal(zipBytes.subarray(0, 4).toString('binary'), 'PK\x03\x04');
+
+      const headRes = await fetch(zipUrl, { method: 'HEAD' });
+      assert.equal(headRes.status, 200);
+      assert.equal(Number(headRes.headers.get('content-length')), zipBytes.length);
+
+      const postRes = await fetch(zipUrl, { method: 'POST' });
+      assert.equal(postRes.status, 405);
+    }
+
+    const trailingSlashZip = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/design1.zip/`);
+    assert.equal(trailingSlashZip.status, 404);
+    const missingZip = await fetchText(`http://127.0.0.1:${prodPort}/mentormysteps/missing.zip`);
+    assert.equal(missingZip.status, 404);
 
     // Verify /api/sites reports notslop.design, excludes removed client1, and exposes Mentor My Steps
     const apiSites = await fetchJson(`http://127.0.0.1:${prodPort}/api/sites`);
@@ -384,6 +410,17 @@ test('production mode disables dev endpoints and static live-reload injection', 
       mmsClient.designs.map((d) => d.design),
       ['design1', 'design2'],
     );
+    assert.deepEqual(
+      mmsClient.designs.map((d) => d.title),
+      [
+        'Mentor My Steps — Concept 1 (Clean Editorial)',
+        'Mentor My Steps — Concept 2 (Crest Editorial)',
+      ],
+    );
+    assert.deepEqual(
+      mmsClient.designs.map((d) => d.downloadUrl),
+      ['/mentormysteps/design1.zip', '/mentormysteps/design2.zip'],
+    );
 
     // Internal metadata, server files, dotfiles, and review notes must never be served publicly,
     // including encoded path-traversal and case variants.
@@ -392,16 +429,20 @@ test('production mode disables dev endpoints and static live-reload injection', 
       '/mentormysteps/design1/site.json',
       '/mentormysteps/design1/SITE.JSON',
       '/mentormysteps/design1/README.md',
+      '/mentormysteps/design1/.gitignore',
+      '/mentormysteps/design1/review/owner-brief.md',
+      '/mentormysteps/design1/Review/owner-brief.md',
+      '/mentormysteps/design1/assets%2F..%2Freview%2Fowner-brief.md',
+      '/mentormysteps/design1/assets/..%2Freview/owner-brief.md',
       '/mentormysteps/design1/%2e/server.mjs',
       '/mentormysteps/design1/assets%2F..%2Fserver.mjs',
       '/mentormysteps/design1/x/..%2Fsite.json',
       '/mentormysteps/design2/server.mjs',
       '/mentormysteps/design2/site.json',
-      '/mentormysteps/design2/.gitignore',
-      '/mentormysteps/design2/review/owner-brief.md',
-      '/mentormysteps/design2/Review/owner-brief.md',
-      '/mentormysteps/design2/assets%2F..%2Freview%2Fowner-brief.md',
-      '/mentormysteps/design2/assets/..%2Freview/owner-brief.md',
+      '/mentormysteps/design2/SITE.JSON',
+      '/mentormysteps/design2/README.md',
+      '/mentormysteps/design2/%2e/server.mjs',
+      '/mentormysteps/design2/assets%2F..%2Fserver.mjs',
     ]) {
       const blockedRes = await fetchText(`http://127.0.0.1:${prodPort}${blocked}`);
       assert.equal(blockedRes.status, 404, `${blocked} should be 404`);
@@ -412,8 +453,10 @@ test('production mode disables dev endpoints and static live-reload injection', 
       '/mentormysteps/design1/assets/../server.mjs',
       '/mentormysteps/design1/%2e/server.mjs',
       '/mentormysteps/design1/assets%2F..%2Fserver.mjs',
-      '/mentormysteps/design2/assets/../review/owner-brief.md',
-      '/mentormysteps/design2/assets%2F..%2Freview%2Fowner-brief.md',
+      '/mentormysteps/design1/assets/../review/owner-brief.md',
+      '/mentormysteps/design1/assets%2F..%2Freview%2Fowner-brief.md',
+      '/mentormysteps/design2/assets/../server.mjs',
+      '/mentormysteps/design2/assets%2F..%2Fserver.mjs',
     ]) {
       assert.equal(await fetchRawStatus(prodPort, rawBlocked), 404, `raw ${rawBlocked} should be 404`);
     }
@@ -600,12 +643,24 @@ test('full dev mode: marketing/minisite port collision, abbreviated deps, defaul
     for (const blocked of [
       '/mentormysteps/design1/server.mjs',
       '/mentormysteps/design1/assets%2F..%2Fserver.mjs',
-      '/mentormysteps/design2/review/owner-brief.md',
-      '/mentormysteps/design2/assets%2F..%2Freview%2Fowner-brief.md',
+      '/mentormysteps/design1/review/owner-brief.md',
+      '/mentormysteps/design1/assets%2F..%2Freview%2Fowner-brief.md',
+      '/mentormysteps/design2/server.mjs',
+      '/mentormysteps/design2/assets%2F..%2Fserver.mjs',
     ]) {
       const devBlockedRes = await fetchText(`http://127.0.0.1:${gatewayPort}${blocked}`);
       assert.equal(devBlockedRes.status, 404, `dev ${blocked} should be 404`);
     }
+
+    const devZipRes = await fetch(`http://127.0.0.1:${gatewayPort}/${staticKey}.zip`);
+    assert.equal(devZipRes.status, 200);
+    assert.equal(devZipRes.headers.get('content-type'), 'application/zip');
+    assert.equal(
+      devZipRes.headers.get('content-disposition'),
+      `attachment; filename="${clientSlug}-staticdist.zip"`,
+    );
+    const devZipBuf = Buffer.from(await devZipRes.arrayBuffer());
+    assert.equal(devZipBuf.subarray(0, 4).toString('binary'), 'PK\x03\x04');
 
     const wellKnownRes = await fetchText(`http://127.0.0.1:${gatewayPort}/${staticKey}/.well-known/security.txt`);
     assert.equal(wellKnownRes.status, 200);
