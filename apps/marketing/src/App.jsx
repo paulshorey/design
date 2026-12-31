@@ -333,13 +333,6 @@ function ClientShowcasePage({ catalog }) {
 
   return (
     <section className="stage stage--top">
-      <Link className="back-link" to="/">
-        <span className="back-arrow" aria-hidden="true">
-          ←
-        </span>{' '}
-        Collection
-      </Link>
-
       <div className="exhibition-header">
         <h1 className="exhibition-title">{client.name}</h1>
 
@@ -354,12 +347,11 @@ function ClientShowcasePage({ catalog }) {
       </div>
 
       <div className="studies-grid">
-        {client.designs.map((site, index) => {
+        {client.designs.map((site) => {
           const studyTitle = formatStudyTitle(site.title, client.name);
           return (
             <article className="study" key={site.key}>
               <div className="study-body">
-                <span className="index-num">{formatIndex(index)}</span>
                 <h2 className="study-title">
                   <a className="study-title-link" href={site.urlPath}>
                     {studyTitle}
@@ -412,9 +404,9 @@ export default function App() {
   return (
     <div className="shell">
       <header className="site-header">
-        <Link className="wordmark" to="/">
+        <NavLink className="wordmark" to="/" end>
           notslop.design
-        </Link>
+        </NavLink>
 
         <nav className="site-nav" aria-label="Primary">
           <NavLink to="/" end>

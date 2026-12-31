@@ -61,6 +61,29 @@ a:focus-visible {
   padding: 0 clamp(20px, 5vw, 64px);
 }
 
+/* A translucent wash with two uneven, overlapping passes. */
+a:where(:not(.wordmark.active, .collection-row)),
+.collection-name {
+  --paint: 28 218 235;
+  background-image:
+    linear-gradient(179deg, transparent 5%, rgb(var(--paint) / 16%) 18% 78%, transparent 94%),
+    linear-gradient(1deg, transparent 4%, rgb(var(--paint) / 15%) 14% 70%, transparent 91%);
+  background-repeat: no-repeat;
+  background-position: center 70%;
+  background-size: 100% 0.88em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.site-header .wordmark:not(.active),
+.site-footer a {
+  --paint: 245 58 173;
+}
+
+.site-nav a {
+  --paint: 255 218 0;
+}
+
 /* Header */
 
 .site-header {
@@ -170,6 +193,7 @@ a:focus-visible {
 }
 
 .collection-name {
+  justify-self: start;
   font-family: var(--sans);
   font-weight: 800;
   font-size: clamp(1.75rem, 4.8vw, 3.35rem);
@@ -269,9 +293,6 @@ a:focus-visible {
   flex-direction: column;
   justify-content: space-between;
   gap: 28px;
-  padding-top: 24px;
-  border-top: 2px solid var(--rule);
-  transition: border-color 180ms ease;
 }
 
 .study-body {
@@ -341,8 +362,6 @@ a:focus-visible {
 
 .handoff {
   margin-top: clamp(64px, 9vh, 108px);
-  padding-top: clamp(44px, 6vh, 68px);
-  border-top: 2px solid var(--ink);
   scroll-margin-top: 28px;
 }
 
@@ -619,10 +638,6 @@ ol.handoff-list {
     transform: translateY(3px);
   }
 
-  .study:hover {
-    border-top-color: var(--ink);
-  }
-
   .study-title-link:hover {
     opacity: 0.72;
   }
@@ -695,7 +710,6 @@ ol.handoff-list {
   .back-arrow,
   .handoff-jump,
   .handoff-jump-arrow,
-  .study,
   .study-title-link,
   .study-action,
   .study-arrow,
