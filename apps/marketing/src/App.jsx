@@ -358,7 +358,12 @@ function ClientShowcasePage({ catalog }) {
             <article className="study" key={site.key}>
               <div className="study-body">
                 <h2 className="study-title">
-                  <a className="study-title-link" href={site.urlPath}>
+                  <a
+                    className="study-title-link"
+                    href={site.urlPath}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
                     {studyTitle}
                   </a>
                 </h2>
@@ -371,6 +376,8 @@ function ClientShowcasePage({ catalog }) {
                 <a
                   className="study-action"
                   href={site.urlPath}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   aria-label={`View ${studyTitle}`}
                 >
                   View{" "}

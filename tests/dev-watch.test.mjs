@@ -413,8 +413,8 @@ test('production mode disables dev endpoints and static live-reload injection', 
     assert.deepEqual(
       mmsClient.designs.map((d) => d.title),
       [
-        'Mentor My Steps — Concept 1 (Clean Editorial)',
-        'Mentor My Steps — Concept 2 (Crest Editorial)',
+        'Mentor My Steps — Design 1 (Clean Editorial)',
+        'Mentor My Steps — Design 2 (Crest Editorial)',
       ],
     );
     assert.deepEqual(
